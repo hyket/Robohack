@@ -34,6 +34,13 @@ COPY T2/t2_checked/safety_block.py T2/t2_checked/collision_guard.py \
 COPY T2/t2_checked/NOTICE-go1-MIT.txt T2/t2_checked/vendor/NOTICE-unitree-BSD.txt /usr/local/share/doc/t2/
 
 FROM participant_base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3-scipy python3-opencv \
+        ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-slam-toolbox \
+        ros-humble-tf2-ros-py \
+    && rm -rf /var/lib/apt/lists/*
+COPY T4_Robohack_complete/T4_Robohack/core.py T4_Robohack_complete/T4_Robohack/node.py /opt/t4/
+COPY T5/aruco_node.py T5/t5.launch.py T5/nav2_params.yaml T5/slam_params.yaml /opt/t5/
 ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     PYTHONPATH=/opt/t2 \
     PYTHONUNBUFFERED=1 \
