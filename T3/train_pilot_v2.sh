@@ -59,9 +59,6 @@ test -s "$checkpoint" || { printf 'starting checkpoint not found: %s\nPass --che
 printf '%s  %s\n' 1bc773028d8f62a3dadb8587380c48216d98fb9773c50b5b9cf48707a3d6b5ac "$checkpoint" |
     sha256sum -c - || { printf 'checkpoint SHA-256 mismatch; expected v0-ppo-control-200\n' >&2; exit 2; }
 
-# No manual controller shaping: the acceptance series must run with stock controller env.
-unset T3_FORWARD_BOOST_MPS T3_START_RAMP_S T3_LATERAL_BIAS_MPS
-
 batch="$repo/output/t3-training/pilot-v2-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p -- "$batch"
 export WANDB_RUN_GROUP="${WANDB_RUN_GROUP:-${batch##*/}}"
@@ -82,6 +79,6 @@ for seed in 42 43; do
 done
 
 printf '\nPilot v2 batch: %s\n' "$batch"
-printf 'Next: bash T3/evaluate_night.sh %s --no-shaping --rank-by cross-track --speed 0.6 --count 10\n' "$batch"
-printf '      (--no-shaping measures candidates without manual controller tuning; --validated keeps the old validated defaults)\n'
+printf 'On the evaluation host, prepare sim_image and build the v0 baseline with --no-shaping (see T3/EXPERIMENTS.md, pilot v2).\n'
+printf 'Next: bash T3/evaluate_night.sh %q --pilot-v2 --baseline-image go1-participant:v0-ppo-control-200-no-shaping --sim-image "$sim_image" --rank-by cross-track --speed 0.6 --count 10 --min-successes 10 --max-median-time 9\n' "$batch"
 printf 'Then repeat the paired MuJoCo/ROS series at 0.1 / 0.2 / 0.4 / 0.6 m/s vs v0 (see T3/EXPERIMENTS.md, pilot v2).\n'

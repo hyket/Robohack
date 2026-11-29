@@ -24,6 +24,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
@@ -206,6 +207,23 @@ class PpoReferenceKlIntegration(unittest.TestCase):
         self.assertGreater(ppo.last_reference_kl, 1e-9)
         self.assertTrue(ppo.last_update_metrics['ppo_reference_kl_stop'])
 
+    def test_single_minibatch_gate_measures_final_weights(self):
+        from go1_gym_learn.ppo_cse.ppo import PPO_Args, gaussian_kl_mean
+
+        with patch.multiple(PPO_Args, num_learning_epochs=1, num_mini_batches=1, schedule='fixed'):
+            ppo = _make_ppo(reference_kl_max=1e-6, lr=0.01)
+            _fill_rollout(ppo)
+            histories = ppo.storage.observation_histories.flatten(0, 1)
+            ppo.update()
+        with torch.no_grad():
+            ppo.reference_policy.update_distribution(histories)
+            ppo.actor_critic.update_distribution(histories)
+            final_kl = gaussian_kl_mean(ppo.reference_policy.action_mean, ppo.reference_policy.action_std,
+                                        ppo.actor_critic.action_mean, ppo.actor_critic.action_std).item()
+        self.assertGreater(final_kl, ppo.reference_kl_max)
+        self.assertAlmostEqual(ppo.last_reference_kl, final_kl, places=6)
+        self.assertTrue(ppo.reference_kl_stop)
+
     def test_inner_target_kl_guard_still_works_without_reference_gate(self):
         ppo = _make_ppo(reference_kl_max=0.0, target_kl=0.02, lr=0.5)
         _fill_rollout(ppo)
@@ -219,35 +237,35 @@ class RunnerKlStopIntegration(unittest.TestCase):
     """The gate must stop the WHOLE run, mark the drifted weights REJECTED and
     keep the exported "last" on the last VALID checkpoint."""
 
+    class FakeEnv:
+        num_obs, num_privileged_obs, num_obs_history, num_actions = 4, 3, 12, 2
+        num_envs = num_train_envs = 4
+        max_episode_length = 100
+        dt = 0.02
+
+        def __init__(self):
+            self.episode_length_buf = torch.zeros(4, dtype=torch.long)
+
+        def reset(self):
+            pass
+
+        def get_observations(self):
+            return dict(obs=torch.randn(4, 4), privileged_obs=torch.randn(4, 3),
+                        obs_history=torch.randn(4, 12))
+
+        def step(self, actions):
+            infos = dict(env_bins=torch.zeros(4, 1),
+                         forward_velocity=torch.full((4,), 0.3),
+                         forward_command=torch.full((4,), 0.4),
+                         course_forward_velocity=torch.full((4,), 0.3),
+                         lateral_offset=torch.zeros(4),
+                         heading_error=torch.zeros(4))
+            return self.get_observations(), torch.randn(4), torch.zeros(4, dtype=torch.bool), infos
+
     def test_gate_before_first_checkpoint_no_last_export(self):
         from ml_logger import logger
         from go1_gym_learn.ppo_cse import Runner, RunnerArgs
         from go1_gym_learn.ppo_cse.actor_critic import ActorCritic, AC_Args
-
-        class FakeEnv:
-            num_obs, num_privileged_obs, num_obs_history, num_actions = 4, 3, 12, 2
-            num_envs = num_train_envs = 4
-            max_episode_length = 100
-            dt = 0.02
-
-            def __init__(self):
-                self.episode_length_buf = torch.zeros(4, dtype=torch.long)
-
-            def reset(self):
-                pass
-
-            def get_observations(self):
-                return dict(obs=torch.randn(4, 4), privileged_obs=torch.randn(4, 3),
-                            obs_history=torch.randn(4, 12))
-
-            def step(self, actions):
-                infos = dict(env_bins=torch.zeros(4, 1),
-                             forward_velocity=torch.full((4,), 0.3),
-                             forward_command=torch.full((4,), 0.4),
-                             course_forward_velocity=torch.full((4,), 0.3),
-                             lateral_offset=torch.zeros(4),
-                             heading_error=torch.zeros(4))
-                return self.get_observations(), torch.randn(4), torch.zeros(4, dtype=torch.bool), infos
 
         torch.manual_seed(0)
         AC_Args.actor_hidden_dims = [16]
@@ -263,7 +281,7 @@ class RunnerKlStopIntegration(unittest.TestCase):
                 run_dir = Path(tmp) / 'test-kl-stop'
                 init_weights = Path(tmp) / 'init.pt'
                 torch.save(ActorCritic(4, 3, 12, 2).state_dict(), init_weights)
-                runner = Runner(FakeEnv(), device='cpu', init_weights=init_weights,
+                runner = Runner(self.FakeEnv(), device='cpu', init_weights=init_weights,
                                 checkpoint_dir=run_dir / 'checkpoints')
                 events, metrics = [], []
                 # scripts/train.py wires this callback to write kl-stop.json.
@@ -327,7 +345,6 @@ class RunnerKlStopIntegration(unittest.TestCase):
             ckpt_dir = Path(tmp) / 'checkpoints'
             runner = Runner(MinimalEnv(), device='cpu', checkpoint_dir=ckpt_dir)
             valid = runner._save_numbered_checkpoint(1)
-            runner.last_valid_checkpoint = valid
             runner._export_local_checkpoint(valid)
             valid_bytes = (ckpt_dir / 'ac_weights_last.pt').read_bytes()
             valid_state = {k: v.clone() for k, v in
@@ -354,6 +371,53 @@ class RunnerKlStopIntegration(unittest.TestCase):
             self.assertTrue(all(torch.equal(restored_state[k], valid_state[k]) for k in valid_state))
             self.assertTrue((ckpt_dir / 'body_latest.jit').is_file())
             self.assertTrue((ckpt_dir / 'adaptation_module_latest.jit').is_file())
+
+    def test_validation_stop_keeps_rollback_and_reports_export(self):
+        from io import StringIO
+        from ml_logger import logger
+        from go1_gym_learn.ppo_cse import Runner, RunnerArgs
+        from go1_gym_learn.ppo_cse.actor_critic import AC_Args
+
+        validation_cls = _load_by_path('t3_training_script', 'scripts/train.py').Validation
+        for worker_failed, iterations in ((True, 1), (False, 3)):
+            with self.subTest(worker_failed=worker_failed), tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, WTW_TARGET_KL='0', WTW_REFERENCE_KL_WEIGHT='0',
+                WTW_REFERENCE_KL_MAX='1e-12' if worker_failed else '100',
+            ), patch.multiple(
+                AC_Args, actor_hidden_dims=[16], critic_hidden_dims=[16], adaptation_module_branch_hidden_dims=[8],
+            ), patch.multiple(
+                RunnerArgs, num_steps_per_env=2, save_video_interval=0, save_interval=2,
+            ):
+                torch.manual_seed(0)
+                run_dir = Path(tmp)
+                logger.configure(prefix='test-kl-validation', root=tmp)
+                runner = Runner(self.FakeEnv(), device='cpu', checkpoint_dir=run_dir / 'checkpoints')
+                validation = validation_cls(run_dir=run_dir, stream=StringIO(), every=100, patience=0,
+                                            seed=0, num_envs=1, timeout_s=1, straightness_weight=0,
+                                            speed_range=(0.1, 0.6))
+                if worker_failed:
+                    validation.failure = {'reason': 'worker failed'}
+                episodes = None if worker_failed else [
+                    {'status': 'success', 'time_to_3m_s': 7, 'max_cross_track_m': 0.1},
+                ]
+
+                def arm_gate(metrics):
+                    if metrics['iteration'] == 2:
+                        runner.alg.reference_kl_max = 1e-12
+
+                with patch.object(validation, 'evaluate', return_value=episodes) as evaluate:
+                    runner.learn(num_learning_iterations=iterations, iteration_callback=arm_gate,
+                                 validation=validation)
+                evaluate.assert_called_once()
+                checkpoint = runner.last_valid_checkpoint
+                self.assertEqual(checkpoint.name, f'ac_weights_{iterations - 1:06d}.pt')
+                self.assertEqual((checkpoint.parent / 'ac_weights_last.pt').read_bytes(), checkpoint.read_bytes())
+                self.assertTrue(runner.rejected_checkpoint.is_file())
+                summary = validation.summary(iterations=runner.current_learning_iteration, requested=iterations,
+                                             kl_stop_checkpoint=checkpoint)
+                self.assertEqual(summary['selected_iteration'], iterations - 1)
+                self.assertEqual(run_dir / summary['selected_checkpoint'], checkpoint)
+                self.assertEqual(run_dir / summary['last_trained_checkpoint'], checkpoint)
 
 
 def _load_forward_env_class():
