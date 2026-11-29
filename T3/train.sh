@@ -19,6 +19,9 @@ target_kl=0
 straightness_weight=0
 straightness_ramp=0
 reference_kl_weight=0
+reference_kl_max=0
+course_tracking_weight=0
+body_tracking_weight=1
 forward_speed_min=0.1
 forward_speed_max=0.6
 eval_every=0
@@ -46,6 +49,15 @@ Usage: bash T3/train.sh [options]
                       ramp the penalty from zero over N PPO iterations (default 0)
   --reference-kl-weight W
                       regularize against the starting policy (default 0)
+  --reference-kl-max V
+                      stop the whole run once accumulated reference KL exceeds
+                      this value; saves the checkpoint and kl-stop.json (default 0, disabled)
+  --course-tracking-weight W
+                      per-step speed-along-course tracking penalty weight,
+                      same units as the upstream tracking bonus (default 0)
+  --body-tracking-weight W
+                      scale of the upstream body-frame tracking_lin_vel bonus
+                      (default 1; set 0 when course tracking replaces it)
   --forward-speed-range MIN MAX
                       forward commands in m/s (default 0.1 0.6)
   --eval-every N      run isolated Isaac evaluation every N iterations (default 0, disabled)
@@ -67,7 +79,7 @@ die() { printf 'T3 training: %s\n' "$*" >&2; exit 1; }
 
 while (($#)); do
     case "$1" in
-        --isaac-gym|--iterations|--envs|--seed|--learning-rate|--target-kl|--straightness-weight|--straightness-ramp|--reference-kl-weight|--eval-every|--early-stopping-rounds|--eval-envs|--eval-timeout|--checkpoint|--cache|--output)
+        --isaac-gym|--iterations|--envs|--seed|--learning-rate|--target-kl|--straightness-weight|--straightness-ramp|--reference-kl-weight|--reference-kl-max|--course-tracking-weight|--body-tracking-weight|--eval-every|--early-stopping-rounds|--eval-envs|--eval-timeout|--checkpoint|--cache|--output)
             (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || die "missing value for $1"
             case "$1" in
                 --isaac-gym) isaac_input=$2 ;;
@@ -79,6 +91,9 @@ while (($#)); do
                 --straightness-weight) straightness_weight=$2 ;;
                 --straightness-ramp) straightness_ramp=$2 ;;
                 --reference-kl-weight) reference_kl_weight=$2 ;;
+                --reference-kl-max) reference_kl_max=$2 ;;
+                --course-tracking-weight) course_tracking_weight=$2 ;;
+                --body-tracking-weight) body_tracking_weight=$2 ;;
                 --eval-every) eval_every=$2 ;;
                 --early-stopping-rounds) early_stopping_rounds=$2 ;;
                 --eval-envs) eval_envs=$2 ;;
@@ -150,6 +165,12 @@ python3.8 -c 'import math, sys; w = float(sys.argv[1]); sys.exit(not (math.isfin
     "$straightness_weight" 2>/dev/null || die 'straightness weight must be a non-negative finite number'
 python3.8 -c 'import math, sys; w = float(sys.argv[1]); sys.exit(not (math.isfinite(w) and w >= 0))' \
     "$reference_kl_weight" 2>/dev/null || die 'reference KL weight must be a non-negative finite number'
+python3.8 -c 'import math, sys; v = float(sys.argv[1]); sys.exit(not (math.isfinite(v) and v >= 0))' \
+    "$reference_kl_max" 2>/dev/null || die '--reference-kl-max must be a non-negative finite number'
+python3.8 -c 'import math, sys; w = float(sys.argv[1]); sys.exit(not (math.isfinite(w) and w >= 0))' \
+    "$course_tracking_weight" 2>/dev/null || die '--course-tracking-weight must be a non-negative finite number'
+python3.8 -c 'import math, sys; w = float(sys.argv[1]); sys.exit(not (math.isfinite(w) and w >= 0))' \
+    "$body_tracking_weight" 2>/dev/null || die '--body-tracking-weight must be a non-negative finite number'
 python3.8 -c 'import sys; lo, hi = map(float, sys.argv[1:]); sys.exit(not (0.1 <= lo <= hi <= 0.6))' \
     "$forward_speed_min" "$forward_speed_max" 2>/dev/null || die 'forward speed range must satisfy 0.1 <= MIN <= MAX <= 0.6 m/s'
 
@@ -269,6 +290,8 @@ printf 'Experiment directory: %s\n' "$run_dir"
     printf 'straightness_weight=%s\nforward_speed_min_mps=%s\nforward_speed_max_mps=%s\n' \
         "$straightness_weight" "$forward_speed_min" "$forward_speed_max"
     printf 'straightness_ramp_iterations=%s\nreference_kl_weight=%s\n' "$straightness_ramp" "$reference_kl_weight"
+    printf 'reference_kl_max=%s\ncourse_tracking_weight=%s\nbody_tracking_weight=%s\n' \
+        "$reference_kl_max" "$course_tracking_weight" "$body_tracking_weight"
     printf 'target_kl=%s\neval_every=%s\nearly_stopping_rounds=%s\neval_envs=%s\neval_timeout_seconds=%s\n' \
         "$target_kl" "$eval_every" "$early_stopping_rounds" "$eval_envs" "$eval_timeout"
 } > "$run_dir/experiment.txt"
@@ -284,6 +307,8 @@ export WTW_EVAL_EVERY="$eval_every" WTW_EARLY_STOPPING_ROUNDS="$early_stopping_r
 export WTW_EVAL_TIMEOUT_SECONDS="$eval_timeout"
 export WTW_STRAIGHTNESS_WEIGHT="$straightness_weight"
 export WTW_STRAIGHTNESS_RAMP_ITERS="$straightness_ramp" WTW_REFERENCE_KL_WEIGHT="$reference_kl_weight"
+export WTW_REFERENCE_KL_MAX="$reference_kl_max"
+export WTW_COURSE_TRACKING_WEIGHT="$course_tracking_weight" WTW_BODY_TRACKING_WEIGHT="$body_tracking_weight"
 export WTW_FORWARD_SPEED_MIN="$forward_speed_min" WTW_FORWARD_SPEED_MAX="$forward_speed_max"
 
 run_trainer() {
@@ -292,7 +317,7 @@ run_trainer() {
 
 show_progress() {
     # Match the per-iteration summary from report_iteration in the training patch.
-    local pattern='^PPO ([0-9]+)/([0-9]+) \| ([0-9.]+)s/iter \| [0-9]+ env steps/s \| reward ([^ ]+) \| forward RMSE ([^ ]+) m/s$'
+    local pattern='^PPO ([0-9]+)/([0-9]+) \| ([0-9.]+)s/iter \| [0-9]+ env steps/s \| reward ([^ ]+) \| forward RMSE ([^ ]+) m/s( \| course RMSE [^ ]+ m/s)?$'
     local line status='' width filled
     width=$(stty size <&2 2>/dev/null) || width=80
     width=${width##* }
@@ -307,7 +332,7 @@ show_progress() {
                 "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}"
             # Leave the last terminal column free to avoid wrapping the progress line.
             printf '\r\033[K%.*s' "$((width - 1))" "$status" >&2
-        elif [[ "$line" == 'T3 W&B: '* || "$line" == 'Isaac validation '* ]]; then
+        elif [[ "$line" == 'T3 W&B: '* || "$line" == 'Isaac validation '* || "$line" == 'Reference KL gate '* ]]; then
             printf '\r\033[K%s\n' "$line" >&2
             if [[ -n "$status" ]]; then
                 printf '%.*s' "$((width - 1))" "$status" >&2
