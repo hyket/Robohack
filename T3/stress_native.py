@@ -171,7 +171,15 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     worker = ManualWorker()
     stream = PolicyCommandStream(make_message, guard, worker)
     with (
-        patch.dict(os.environ, T3_HEADING_GAIN=str(gain)),
+        # Pin the whole tuning surface: this harness measures stock controller
+        # behaviour plus the requested IMU gain, independently of whatever the
+        # validated code defaults currently are in controller.py.
+        patch.dict(os.environ, {
+            'T3_HEADING_GAIN': str(gain),
+            'T3_FORWARD_BOOST_MPS': '0',
+            'T3_START_RAMP_S': '0',
+            'T3_LATERAL_BIAS_MPS': '0',
+        }),
         patch.object(controller_module, 'WalkTheseWays', partial(WalkTheseWays, weights)),
     ):
         controller = Controller(stream.last_angles)
