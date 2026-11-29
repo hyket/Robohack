@@ -44,3 +44,14 @@
 | [`v4-mujoco-pitch-swing`](../output/t3-training/model-catalog/weights/v4-mujoco-pitch-swing.npz) | Подбор походки, удвоенная команда, высота переноса 0,03 м, тангаж 0,12 рад. [Параметры экспорта](../output/t3-training/model-catalog/evaluations/time-sprint-2026-11-29/pitch-swing-checkpoint.json) | Нативный MuJoCo 30/30. Публичный ROS/MuJoCo 1/3, два падения на прогреве. |
 | [`v4-mujoco-time-8`](../output/t3-training/model-catalog/weights/v4-mujoco-time-8.npz) | Нативный подбор по времени и сносу, проба 64 восьмого поколения. [Журнал](../output/t3-training/model-catalog/evaluations/time-sprint-2026-11-29/fit/training.json) | В публичном отборе с разгоном 3/3, медиана 7,154 с. Пиковый снос вырос. |
 | [`v4-mujoco-cadence-9`](../output/t3-training/model-catalog/weights/v4-mujoco-cadence-9.npz) | Нативный подбор с переменными интервалами управления, проба 65 девятого поколения. [Журнал](../output/t3-training/model-catalog/evaluations/time-sprint-2026-11-29/fit-cadence/training.json) | Подборочные 6/6, медиана 5,513 с. Статус — нативный кандидат. |
+
+## Чекпойнты pilot v2 с PPO LR `2.5e-5`
+
+Все четыре политики стартовали от `v0-ppo-control-200` (`ac_weights_000200.pt`) и прошли проверку KL на указанной итерации. Получили 3/3 на 0,6 м/с в нативном MuJoCo с IMU `2.4` и нулевыми boost, ramp и bias. Все четыре уступили `v0` по времени и RMSE скорости на 0,6 м/с. [Архив исходных прогонов](../output/t3-training/model-catalog/source-archives/pilot-v2-20261129T185101Z.zip) · [Результаты сравнения](EXPERIMENT_LOG.md#12-pilot-v2-с-меньшим-шагом-ppo--29-ноября)
+
+| Политика | Каталог прогона внутри архива | Чекпойнт | Статус |
+| --- | --- | --- | --- |
+| [`v5-ppo-course-seed42-2`](../output/t3-training/model-catalog/weights/v5-ppo-course-seed42-2.npz) | `seed42/run-20261129T185105Z-9gRbRj` | `ac_weights_000002.pt` | Нативная проверка пройдена, кандидат отклонён. |
+| [`v5-ppo-course-seed42-4`](../output/t3-training/model-catalog/weights/v5-ppo-course-seed42-4.npz) | `seed42/run-20261129T185105Z-9gRbRj` | `ac_weights_000004.pt`, штатный экспорт после KL-стопа | Нативная проверка пройдена, кандидат отклонён. |
+| [`v5-ppo-course-seed43-2`](../output/t3-training/model-catalog/weights/v5-ppo-course-seed43-2.npz) | `seed43/run-20261129T185403Z-qxLKry` | `ac_weights_000002.pt` | Нативная проверка пройдена, кандидат отклонён. |
+| [`v5-ppo-course-seed43-4`](../output/t3-training/model-catalog/weights/v5-ppo-course-seed43-4.npz) | `seed43/run-20261129T185403Z-qxLKry` | `ac_weights_000004.pt`, штатный экспорт после KL-стопа | Нативная проверка пройдена, кандидат отклонён. |

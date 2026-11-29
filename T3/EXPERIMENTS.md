@@ -93,7 +93,7 @@ wsl -d Ubuntu-20.04
 Что нового в патче обучения (`T3/training/walk-these-ways.patch`):
 
 - `WTW_COURSE_TRACKING_WEIGHT` (по умолчанию 0 — старое поведение): штраф `w·dt·(1 − exp(−e²/0.25))` за ошибку скорости вдоль начального курса. Форма повторяет upstream-бонус `tracking_lin_vel` (ограничена, нулевая при нулевой ошибке); корпусный бонус не выключается молча — его вес задаётся явно через `WTW_BODY_TRACKING_WEIGHT` (дефолт 1).
-- `WTW_REFERENCE_KL_MAX` (по умолчанию 0 — выключен): жёсткий гейт накопленного KL относительно стартовой политики. При превышении останавливается **весь прогон**, сохраняются чекпойнт и `kl-stop.json` с причиной. Внутренний `WTW_TARGET_KL`-гейт обновления сохранён.
+- `WTW_REFERENCE_KL_MAX` (по умолчанию 0): после каждого обновления PPO и adaptation module считаем KL итоговой политики относительно стартовой на наблюдениях этого rollout. При превышении сохраняем веса в `rejected`, восстанавливаем последний допустимый чекпойнт и записываем решение в `kl-stop.json`. Внутри итерации действует `WTW_TARGET_KL`.
 - Метрика `course_forward_velocity_rmse_mps` в `metrics.jsonl` и строка `course RMSE` в прогрессе тренера; `show_progress` в `train.sh` распознаёт оба формата строки.
 
 Запуск на WSL (Ubuntu 20.04, RTX 3060, подготовленный кэш Isaac Gym):
@@ -112,7 +112,20 @@ bash T3/train_pilot_v2.sh
 T3_WTW_SOURCE=/путь/к/пропатченному/wtw python -m unittest discover -s T3 -p 'test_pilot_v2.py' -v
 ```
 
-Критерии приёмки (ждут GPU и стенд, здесь не проверялись):
+Для публичной проверки подготовь `sim_dir` и `sim_image` по [инструкции запуска T3](README.md#локальный-запуск). Собери образ из полного каталога прогона `v0-ppo-control-200` и передай его оценщику вместе с каталогом пилота.
+
+```bash
+v0_run=output/t3-training/straightness-20261128T231629Z-0hrWvA/control/run-20261128T232804Z-9jnWXS
+v0_image=go1-participant:v0-ppo-control-200-no-shaping
+bash T3/build_trained.sh "$v0_run" "$v0_image" --no-shaping
+bash T3/evaluate_night.sh "$pilot_dir" --pilot-v2 --baseline-image "$v0_image" \
+  --launcher "$sim_dir/run_local.py" --sim-image "$sim_image" \
+  --rank-by cross-track --speed 0.6 --count 10 --min-successes 10 --max-median-time 9
+```
+
+`pilot_dir` — каталог серии, напечатанный скриптом обучения. В режиме `--pilot-v2` оценщик проверяет настройки базового образа и SHA-256 его весов. Оценка кандидатов начинается после серии `v0` хотя бы с одним успешным эпизодом.
+
+Критерии приёмки:
 
 1. Парные серии нативного и публичного ROS/MuJoCo **без** boost/ramp/bias, одинаковый Safety Block и IMU `2.4` для кандидата и `v0-ppo-control-200`.
 2. Не менее 10 свежих публичных ROS-эпизодов на кандидата на каждой из команд 0,1 / 0,2 / 0,4 / 0,6 м/с; сравнение с v0 по времени до 3 м, медианному и худшему пиковому сносу и точности скорости (`T3/speed_report.py`, `T3/straight_metrics.py`).

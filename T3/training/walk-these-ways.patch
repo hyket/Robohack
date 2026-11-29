@@ -364,7 +364,7 @@ index 0000000..122009e
 +                    command_warmup_active=self.command_warmup_active)
 +        return obs, reward, done, info
 diff --git a/go1_gym_learn/ppo_cse/__init__.py b/go1_gym_learn/ppo_cse/__init__.py
-index f1b0bdd..381805b 100755
+index f1b0bdd..ea94c4d 100755
 --- a/go1_gym_learn/ppo_cse/__init__.py
 +++ b/go1_gym_learn/ppo_cse/__init__.py
 @@ -59,13 +59,71 @@ class RunnerArgs(PrefixProto, cli=False):
@@ -661,7 +661,7 @@ index f1b0bdd..381805b 100755
 +                                        last_valid_checkpoint=str(last_valid) if last_valid is not None else None,
 +                                        init_weights=str(self.init_weights) if self.init_weights is not None else None,
 +                                        last_export_restored=restored))
-+                break
++                return
 +
 +            if validation is None:
 +                if (it + 1) % RunnerArgs.save_interval == 0 or it == tot_iter - 1:
@@ -731,6 +731,7 @@ index f1b0bdd..381805b 100755
 +        staging = checkpoint.with_suffix(".tmp")
 +        torch.save(self.alg.actor_critic.state_dict(), staging)
 +        staging.replace(checkpoint)
++        self.last_valid_checkpoint = checkpoint
 +        return checkpoint
 +
 +    def _export_local_checkpoint(self, checkpoint):
@@ -753,7 +754,6 @@ index f1b0bdd..381805b 100755
 +        if self.checkpoint_dir is not None:
 +            checkpoint = self._save_numbered_checkpoint(iteration)
 +            self._export_local_checkpoint(checkpoint)
-+            self.last_valid_checkpoint = checkpoint
 +            return
 +
 +        actor_critic = self.alg.actor_critic
@@ -787,7 +787,7 @@ index f1b0bdd..381805b 100755
      def log_video(self, it):
          if it - self.last_recording_it >= RunnerArgs.save_video_interval:
 diff --git a/go1_gym_learn/ppo_cse/ppo.py b/go1_gym_learn/ppo_cse/ppo.py
-index 5fd8375..05aeccf 100755
+index 5fd8375..51393c3 100755
 --- a/go1_gym_learn/ppo_cse/ppo.py
 +++ b/go1_gym_learn/ppo_cse/ppo.py
 @@ -1,3 +1,7 @@
@@ -855,9 +855,24 @@ index 5fd8375..05aeccf 100755
  
      def init_storage(self, num_envs, num_transitions_per_env, actor_obs_shape, privileged_obs_shape, obs_history_shape,
                       action_shape):
-@@ -95,6 +135,11 @@ class PPO:
+@@ -94,7 +134,26 @@ class PPO:
+         last_values = self.actor_critic.evaluate(last_critic_obs, last_critic_privileged_obs).detach()
          self.storage.compute_returns(last_values, PPO_Args.gamma, PPO_Args.lam)
  
++    @torch.no_grad()
++    def _final_reference_kl(self):
++        histories = self.storage.observation_histories[:self.storage.step]
++        if not len(histories):
++            return float("nan")
++        histories = histories.flatten(0, 1)
++        total = 0
++        for batch in histories:
++            self.reference_policy.update_distribution(batch)
++            self.actor_critic.update_distribution(batch)
++            total = total + gaussian_kl_mean(self.reference_policy.action_mean, self.reference_policy.action_std,
++                                             self.actor_critic.action_mean, self.actor_critic.action_std)
++        return (total / len(histories)).item()
++
      def update(self):
 +        self.last_update_steps = 0
 +        self.last_kl = None
@@ -867,7 +882,7 @@ index 5fd8375..05aeccf 100755
          mean_value_loss = 0
          mean_surrogate_loss = 0
          mean_adaptation_module_loss = 0
-@@ -108,10 +153,20 @@ class PPO:
+@@ -108,10 +167,20 @@ class PPO:
              old_mu_batch, old_sigma_batch, masks_batch, env_bins_batch in generator:
  
              self.actor_critic.act(obs_history_batch, masks=masks_batch)
@@ -890,7 +905,7 @@ index 5fd8375..05aeccf 100755
              entropy_batch = self.actor_critic.entropy
  
              # KL
-@@ -150,6 +205,15 @@ class PPO:
+@@ -150,6 +219,15 @@ class PPO:
                  value_loss = (returns_batch - value_batch).pow(2).mean()
  
              loss = surrogate_loss + PPO_Args.value_loss_coef * value_loss - PPO_Args.entropy_coef * entropy_batch.mean()
@@ -906,11 +921,10 @@ index 5fd8375..05aeccf 100755
  
              # Gradient step
              self.optimizer.zero_grad()
-@@ -182,24 +246,37 @@ class PPO:
-                 adaptation_loss = F.mse_loss(adaptation_pred[:num_train, selection_indices], adaptation_target[:num_train, selection_indices])
+@@ -183,23 +261,42 @@ class PPO:
                  adaptation_test_loss = F.mse_loss(adaptation_pred[num_train:, selection_indices], adaptation_target[num_train:, selection_indices])
  
--
+ 
 -
 -                self.adaptation_module_optimizer.zero_grad()
 -                adaptation_loss.backward()
@@ -931,13 +945,18 @@ index 5fd8375..05aeccf 100755
 +            self.last_update_steps += 1
 +
 +        num_updates = max(1, self.last_update_steps)
-+        if self.reference_policy is not None and self.last_update_steps > 0:
++        reference_kl_mean = None
++        if self.reference_kl_max > 0:
++            # Measure the final policy after PPO and adaptation, on this rollout.
++            reference_kl_mean = self._final_reference_kl()
++        elif self.reference_policy is not None and self.last_update_steps > 0:
++            # Soft anchor without the hard gate: per-update mean KL to the anchor.
 +            reference_kl_mean = (reference_kl_sum / self.last_update_steps).item()
-+            if math.isfinite(reference_kl_mean):
-+                self.last_reference_kl = reference_kl_mean
-+            # A non-finite KL also trips the gate: the anchor stopped meaning anything.
-+            if reference_kl_exceeded(reference_kl_mean, self.reference_kl_max):
-+                self.reference_kl_stop = True
++        if reference_kl_mean is not None and math.isfinite(reference_kl_mean):
++            self.last_reference_kl = reference_kl_mean
++        # Reset every update: the gate is per-update, never an accumulated total.
++        # A non-finite KL also trips an armed gate: the anchor stopped meaning anything.
++        self.reference_kl_stop = reference_kl_exceeded(reference_kl_mean, self.reference_kl_max)
 +        num_adaptation_updates = max(1, self.last_update_steps * PPO_Args.num_adaptation_module_substeps)
          mean_value_loss /= num_updates
          mean_surrogate_loss /= num_updates
@@ -987,10 +1006,10 @@ index 0000000..a48d783
 +        return True
 +    return reference_kl > reference_kl_max
 diff --git a/scripts/train.py b/scripts/train.py
-index d6aa3d2..c3f4bd0 100755
+index d6aa3d2..9bcb824 100755
 --- a/scripts/train.py
 +++ b/scripts/train.py
-@@ -1,35 +1,278 @@
+@@ -1,35 +1,290 @@
 -def train_go1(headless=True):
 +import faulthandler
 +import json
@@ -1102,6 +1121,7 @@ index d6aa3d2..c3f4bd0 100755
 +        self.speed_range = speed_range
 +        self.best = None
 +        self.best_trained = None
++        self.last_evaluation = None
 +        self.failure = None
 +        self.time_limit_s = None
 +        self.rounds_without_improvement = 0
@@ -1227,6 +1247,7 @@ index d6aa3d2..c3f4bd0 100755
 +            self.best_trained = row
 +        row.update(selected_checkpoint=self.best["checkpoint"],
 +                   rounds_without_improvement=self.rounds_without_improvement)
++        self.last_evaluation = row
 +        self.stream.write(json.dumps(row, allow_nan=False) + "\n")
 +        print(f"Isaac validation {iteration}: {len(successes)}/{len(episodes)} reached 3 m, "
 +              f"median time {time_s}, median cross-track {row['median_max_cross_track_m']}, "
@@ -1242,9 +1263,19 @@ index d6aa3d2..c3f4bd0 100755
 +        selected = self._selected_validation()
 +        return selected["checkpoint"] if selected is not None else f"ac_weights_{iterations:06d}.pt"
 +
-+    def summary(self, *, iterations, requested):
++    def summary(self, *, iterations, requested, kl_stop_checkpoint=None):
 +        selected = self._selected_validation()
-+        if self.failure is not None:
++        selected_checkpoint = self.selected_checkpoint(iterations)
++        selected_iteration = selected["iteration"] if selected is not None else iterations
++        last_trained_checkpoint = f"ac_weights_{iterations:06d}.pt"
++        if kl_stop_checkpoint is not None:
++            selected_checkpoint = last_trained_checkpoint = kl_stop_checkpoint.name
++            selected_iteration = int(kl_stop_checkpoint.stem.rsplit("_", 1)[-1])
++            selected = self.last_evaluation
++            if selected is not None and selected["checkpoint"] != selected_checkpoint:
++                selected = None
++            reason = "reference_kl_stop_last_valid"
++        elif self.failure is not None:
 +            reason = "validation_failed_best_trained" if selected is not None else "validation_failed_last_trained"
 +        elif selected["success_count"] == 0:
 +            reason = "no_successful_validation"
@@ -1254,15 +1285,15 @@ index d6aa3d2..c3f4bd0 100755
 +            reason = "best_without_initial_time_reference"
 +        else:
 +            reason = "best_within_initial_time_limit"
-+        return dict(selected_checkpoint=f"checkpoints/{self.selected_checkpoint(iterations)}",
-+                    selected_iteration=selected["iteration"] if selected is not None else iterations,
++        return dict(selected_checkpoint=f"checkpoints/{selected_checkpoint}",
++                    selected_iteration=selected_iteration,
 +                    selection_reason=reason, validation_failure=self.failure,
 +                    selected_success_rate=selected["success_rate"] if selected is not None else None,
 +                    selected_median_time_to_3m_s=selected["median_time_to_3m_s"] if selected is not None else None,
 +                    selected_median_max_cross_track_m=selected["median_max_cross_track_m"] if selected is not None else None,
 +                    initial_time_limit_s=self.time_limit_s,
 +                    iterations_completed=iterations, iterations_requested=requested,
-+                    last_trained_checkpoint=f"checkpoints/ac_weights_{iterations:06d}.pt",
++                    last_trained_checkpoint=f"checkpoints/{last_trained_checkpoint}",
 +                    stopped_early=iterations < requested,
 +                    rounds_without_improvement=self.rounds_without_improvement)
 +
@@ -1293,7 +1324,7 @@ index d6aa3d2..c3f4bd0 100755
  
      Cfg.domain_rand.randomize_rigids_after_start = False
      Cfg.env.priv_observe_motion = False
-@@ -89,23 +332,8 @@ def train_go1(headless=True):
+@@ -89,23 +344,8 @@ def train_go1(headless=True):
      Cfg.env.observe_timing_parameter = False
      Cfg.env.observe_clock_inputs = True
  
@@ -1318,7 +1349,7 @@ index d6aa3d2..c3f4bd0 100755
      Cfg.rewards.use_terminal_foot_height = False
      Cfg.rewards.use_terminal_body_height = True
      Cfg.rewards.terminal_body_height = 0.05
-@@ -144,113 +372,306 @@ def train_go1(headless=True):
+@@ -144,113 +384,312 @@ def train_go1(headless=True):
      Cfg.reward_scales.collision = -5.0
  
      Cfg.rewards.reward_container_name = "CoRLRewards"
@@ -1712,8 +1743,10 @@ index d6aa3d2..c3f4bd0 100755
 +                     iteration_callback=report_iteration, validation=validation,
 +                     kl_stop_report=report_kl_stop)
 +        if validation is not None:
++            kl_stop_checkpoint = runner.last_valid_checkpoint if runner.rejected_checkpoint is not None else None
 +            summary = dict(configuration=validation_config,
-+                           **validation.summary(iterations=runner.current_learning_iteration, requested=iterations))
++                           **validation.summary(iterations=runner.current_learning_iteration, requested=iterations,
++                                                kl_stop_checkpoint=kl_stop_checkpoint))
 +            print(f"Isaac validation selected {summary['selected_checkpoint']}: "
 +                  f"{summary['selection_reason']} after {summary['iterations_completed']} updates", flush=True)
 +            (run_dir / "validation-summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n",

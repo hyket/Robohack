@@ -122,12 +122,6 @@ def wire_command(message):
 def run_scenario(scenario, weights, gain, *, command_changes=None, profile_duration=None, tuning='stock'):
     if tuning not in ('stock', 'validated'):
         raise ValueError('tuning must be stock or validated')
-    # stock = the designed stress protocol: manual shaping pinned off, gain only.
-    # validated = keep the controller.py defaults (no T3_* shaping overrides).
-    controller_tuning = (
-        {'T3_FORWARD_BOOST_MPS': '0', 'T3_START_RAMP_S': '0', 'T3_LATERAL_BIAS_MPS': '0'}
-        if tuning == 'stock' else {}
-    )
     start_hold_s = start_hold_duration(scenario)
     control_intervals_ms = control_intervals(scenario)
     control_intervals_ns = tuple(value * 1_000_000 for value in control_intervals_ms) or (PUBLISH_PERIOD_NS,)
@@ -186,16 +180,14 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     worker = ManualWorker()
     stream = PolicyCommandStream(make_message, guard, worker)
     with (
-        # stock pins the whole tuning surface: stock controller behaviour plus
-        # the requested IMU gain, independently of the validated code defaults.
-        # validated leaves controller.py defaults untouched; gain always comes
-        # from the harness argument.
-        patch.dict(os.environ, {
-            'T3_HEADING_GAIN': str(gain),
-            **controller_tuning,
-        }),
+        patch.dict(os.environ, T3_HEADING_GAIN=str(gain)),
         patch.object(controller_module, 'WalkTheseWays', partial(WalkTheseWays, weights)),
     ):
+        for name in ('T3_FORWARD_BOOST_MPS', 'T3_START_RAMP_S', 'T3_LATERAL_BIAS_MPS'):
+            if tuning == 'stock':
+                os.environ[name] = '0'
+            else:
+                os.environ.pop(name, None)
         controller = Controller(stream.last_angles)
 
     applied = initial_hold

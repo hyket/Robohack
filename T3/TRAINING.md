@@ -162,7 +162,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
 
 Качество готовых весов измеряй в публичном MuJoCo с реальным Safety Block. Сценарии и шкалы Isaac Gym и MuJoCo отличаются, поэтому итоговый выбор делай по зачётным прогонам.
 
-Пилот v2 добавляет в патч штраф за ошибку скорости вдоль начального курса (`WTW_COURSE_TRACKING_WEIGHT`, дефолт 0) и жёсткий гейт накопленного reference KL (`WTW_REFERENCE_KL_MAX`, дефолт 0 — выключен). Гейт проверяется после завершения итерации: при срабатывании весь прогон останавливается, ушедшие веса сохраняются как `ac_weights_rejected_NNNNNN.pt` (только для аудита), а экспорт `ac_weights_last.pt`/JIT откатывается к последнему валидному чекпойнту до итерации с превышением; если валидного ещё не было, `ac_weights_last.pt` не создаётся и `train.sh` отказывается экспортировать веса. Пути rejected/last-valid и причина записаны в `kl-stop.json`. Парный запуск pilot v2 — `bash T3/train_pilot_v2.sh`, критерии приёмки — в [плане экспериментов](EXPERIMENTS.md#пилот-v2-скорость-вдоль-курса-без-ручных-надстроек). Юнит-тесты патча на CPU (без Isaac Gym): `T3_WTW_SOURCE=/путь/к/пропатченному/wtw python -m unittest discover -s T3 -p 'test_pilot_v2.py' -v` — подробности в шапке [теста](test_pilot_v2.py).
+Пилот v2 добавляет в патч штраф за ошибку скорости вдоль начального курса (`WTW_COURSE_TRACKING_WEIGHT`, дефолт 0) и жёсткий гейт накопленного reference KL (`WTW_REFERENCE_KL_MAX`, дефолт 0 — выключен). Гейт считает KL на итоговых весах после шагов PPO и adaptation module каждой итерации, включая последнюю. При превышении прогон останавливается, ушедшие веса сохраняются как `ac_weights_rejected_NNNNNN.pt`, а экспорт `ac_weights_last.pt` и JIT восстанавливается из последнего допустимого сохранения. Если допустимых сохранений ещё нет, `train.sh` завершает прогон без экспорта весов. Пути rejected/last-valid и причина записаны в `kl-stop.json`. Парный запуск pilot v2 — `bash T3/train_pilot_v2.sh`, критерии приёмки — в [плане экспериментов](EXPERIMENTS.md#пилот-v2-скорость-вдоль-курса-без-ручных-надстроек). Юнит-тесты патча на CPU (без Isaac Gym): `T3_WTW_SOURCE=/путь/к/пропатченному/wtw python -m unittest discover -s T3 -p 'test_pilot_v2.py' -v` — подробности в шапке [теста](test_pilot_v2.py).
 
 ## 4. Собрать образ и сравнить
 
@@ -203,7 +203,7 @@ tar -xzf /путь/к/straightness-20261128T231629Z-0hrWvA.tar.gz -C output/t3-t
 В оболочке с Docker передай оценщику отдельные `run-*` или родительские каталоги. Для сравнения по сносу подготовь `sim_dir` и `sim_image` по [инструкции запуска T3](README.md#локальный-запуск).
 
 ```bash
-bash T3/evaluate_night.sh --launcher "$sim_dir/run_local.py" --sim-image "$sim_image" \
+bash T3/evaluate_night.sh --validated --launcher "$sim_dir/run_local.py" --sim-image "$sim_image" \
   --count 10 --speed 0.6 --rank-by cross-track --min-successes 10 --max-median-time 9.0 \
   --baseline-image go1-participant:t3 output/t3-training/straightness-ИМЯ_ПРОГОНА
 ```
