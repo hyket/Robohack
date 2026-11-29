@@ -11,6 +11,13 @@ of 10, 12, or 14 ms publication intervals to approximate transport cadence.
 The optional scenario field start_hold_s advances the public simulator's stand
 controller before the episode starts, rounded to the nearest physics step.
 The first frame, control schedule, and scoring warmup use episode-relative time.
+
+Tuning surface (--tuning): stock (default) pins the validated controller's
+manual shaping off — T3_FORWARD_BOOST_MPS/T3_START_RAMP_S/T3_LATERAL_BIAS_MPS=0,
+the designed stress protocol "stock weights + gain"; validated keeps the
+defaults baked into controller.py (boost 0.24 m/s, ramp 0.65 s, bias +0.06 m/s)
+to measure the validated configuration. In both modes the heading gain comes
+only from --gain (default 2.4).
 """
 
 import argparse
@@ -112,7 +119,15 @@ def wire_command(message):
     return command
 
 
-def run_scenario(scenario, weights, gain, *, command_changes=None, profile_duration=None):
+def run_scenario(scenario, weights, gain, *, command_changes=None, profile_duration=None, tuning='stock'):
+    if tuning not in ('stock', 'validated'):
+        raise ValueError('tuning must be stock or validated')
+    # stock = the designed stress protocol: manual shaping pinned off, gain only.
+    # validated = keep the controller.py defaults (no T3_* shaping overrides).
+    controller_tuning = (
+        {'T3_FORWARD_BOOST_MPS': '0', 'T3_START_RAMP_S': '0', 'T3_LATERAL_BIAS_MPS': '0'}
+        if tuning == 'stock' else {}
+    )
     start_hold_s = start_hold_duration(scenario)
     control_intervals_ms = control_intervals(scenario)
     control_intervals_ns = tuple(value * 1_000_000 for value in control_intervals_ms) or (PUBLISH_PERIOD_NS,)
@@ -171,14 +186,13 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     worker = ManualWorker()
     stream = PolicyCommandStream(make_message, guard, worker)
     with (
-        # Pin the whole tuning surface: this harness measures stock controller
-        # behaviour plus the requested IMU gain, independently of whatever the
-        # validated code defaults currently are in controller.py.
+        # stock pins the whole tuning surface: stock controller behaviour plus
+        # the requested IMU gain, independently of the validated code defaults.
+        # validated leaves controller.py defaults untouched; gain always comes
+        # from the harness argument.
         patch.dict(os.environ, {
             'T3_HEADING_GAIN': str(gain),
-            'T3_FORWARD_BOOST_MPS': '0',
-            'T3_START_RAMP_S': '0',
-            'T3_LATERAL_BIAS_MPS': '0',
+            **controller_tuning,
         }),
         patch.object(controller_module, 'WalkTheseWays', partial(WalkTheseWays, weights)),
     ):
@@ -317,6 +331,7 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
             'mujoco_version': mujoco.__version__,
             'checkpoint': weights.name,
             'heading_gain': gain,
+            'tuning': tuning,
             'physics_step_s': tick_ns / NS_PER_S,
             'safety_validation_latency_s': (
                 control_intervals_ns[0] / NS_PER_S if len(set(control_intervals_ns)) == 1 else None
@@ -342,6 +357,9 @@ def main():
     mode.add_argument('--speed-test', choices=('fixed', 'profile'))
     parser.add_argument('--weights', type=Path, required=True)
     parser.add_argument('--gain', type=float, default=2.4)
+    parser.add_argument('--tuning', choices=('stock', 'validated'), default='stock',
+                        help='stock (default): pin manual shaping off (boost/ramp/bias=0), gain only; '
+                             'validated: keep the controller.py defaults (0.24/0.65/+0.06)')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if mujoco.__version__ != MUJOCO_VERSION:
@@ -367,6 +385,7 @@ def main():
         trace = run_scenario(
             scenario, args.weights, args.gain,
             command_changes=command_changes, profile_duration=profile_duration,
+            tuning=args.tuning,
         )
         with path.open('x') as file:
             json.dump(trace, file, separators=(',', ':'), allow_nan=False)

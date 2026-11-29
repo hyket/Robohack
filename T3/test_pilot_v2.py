@@ -216,12 +216,13 @@ class PpoReferenceKlIntegration(unittest.TestCase):
 
 
 class RunnerKlStopIntegration(unittest.TestCase):
-    """The gate must stop the WHOLE run, save a checkpoint and report the reason."""
+    """The gate must stop the WHOLE run, mark the drifted weights REJECTED and
+    keep the exported "last" on the last VALID checkpoint."""
 
-    def test_run_stops_saves_checkpoint_and_reason(self):
+    def test_gate_before_first_checkpoint_no_last_export(self):
         from ml_logger import logger
         from go1_gym_learn.ppo_cse import Runner, RunnerArgs
-        from go1_gym_learn.ppo_cse.actor_critic import AC_Args
+        from go1_gym_learn.ppo_cse.actor_critic import ActorCritic, AC_Args
 
         class FakeEnv:
             num_obs, num_privileged_obs, num_obs_history, num_actions = 4, 3, 12, 2
@@ -260,7 +261,9 @@ class RunnerKlStopIntegration(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 logger.configure(prefix='test-kl-stop', root=tmp)
                 run_dir = Path(tmp) / 'test-kl-stop'
-                runner = Runner(FakeEnv(), device='cpu',
+                init_weights = Path(tmp) / 'init.pt'
+                torch.save(ActorCritic(4, 3, 12, 2).state_dict(), init_weights)
+                runner = Runner(FakeEnv(), device='cpu', init_weights=init_weights,
                                 checkpoint_dir=run_dir / 'checkpoints')
                 events, metrics = [], []
                 # scripts/train.py wires this callback to write kl-stop.json.
@@ -276,16 +279,200 @@ class RunnerKlStopIntegration(unittest.TestCase):
                 self.assertEqual(len(events), 1)
                 self.assertEqual(events[0]['reason'], 'reference_kl_max_exceeded')
                 ckpt_dir = run_dir / 'checkpoints'
-                self.assertTrue((ckpt_dir / 'ac_weights_000001.pt').is_file())
-                self.assertTrue((ckpt_dir / 'ac_weights_last.pt').is_file())
+                rejected = ckpt_dir / 'ac_weights_rejected_000001.pt'
+                self.assertTrue(rejected.is_file())
+                # Gate tripped before any valid checkpoint: no valid "last"
+                # export may exist, and the report says so honestly.
+                self.assertFalse((ckpt_dir / 'ac_weights_last.pt').exists())
+                self.assertFalse((ckpt_dir / 'body_latest.jit').exists())
+                self.assertIsNone(events[0]['last_valid_checkpoint'])
+                self.assertFalse(events[0]['last_export_restored'])
+                self.assertEqual(events[0]['rejected_checkpoint'], str(rejected))
+                self.assertEqual(events[0]['init_weights'], str(init_weights))
                 stop_log = json.loads((run_dir / 'kl-stop.json').read_text())
                 self.assertEqual(stop_log['reason'], 'reference_kl_max_exceeded')
                 self.assertEqual(stop_log['reference_kl_max'], 1e-12)
+                self.assertEqual(stop_log['rejected_checkpoint'], str(rejected))
+                self.assertIsNone(stop_log['last_valid_checkpoint'])
                 # Course-frame metric is plumbed through the training ledger.
                 self.assertIn('course_forward_velocity_rmse_mps', metrics[0])
         finally:
             os.environ.pop('WTW_REFERENCE_KL_MAX', None)
             os.environ.pop('WTW_TARGET_KL', None)
+
+    def test_gate_after_valid_checkpoint_restores_last(self):
+        """A valid checkpoint exists before the offending iteration: the
+        rejected weights get their own file and ac_weights_last.pt rolls back
+        byte-for-byte to the last valid checkpoint."""
+        from go1_gym_learn.ppo_cse import Runner
+        from go1_gym_learn.ppo_cse.actor_critic import ActorCritic, AC_Args
+
+        torch.manual_seed(0)
+        AC_Args.actor_hidden_dims = [16]
+        AC_Args.critic_hidden_dims = [16]
+        AC_Args.adaptation_module_branch_hidden_dims = [8]
+
+        class MinimalEnv:
+            num_obs, num_privileged_obs, num_obs_history, num_actions = 4, 3, 12, 2
+            num_envs = num_train_envs = 4
+            max_episode_length = 100
+
+            def __init__(self):
+                self.episode_length_buf = torch.zeros(4, dtype=torch.long)
+
+            def reset(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt_dir = Path(tmp) / 'checkpoints'
+            runner = Runner(MinimalEnv(), device='cpu', checkpoint_dir=ckpt_dir)
+            valid = runner._save_numbered_checkpoint(1)
+            runner.last_valid_checkpoint = valid
+            runner._export_local_checkpoint(valid)
+            valid_bytes = (ckpt_dir / 'ac_weights_last.pt').read_bytes()
+            valid_state = {k: v.clone() for k, v in
+                           torch.load(valid, map_location='cpu').items()}
+            # Simulate the drifted weights of the offending iteration.
+            with torch.no_grad():
+                for p in runner.alg.actor_critic.parameters():
+                    p.add_(1.0)
+            drifted = {k: v.clone() for k, v in
+                       runner.alg.actor_critic.state_dict().items()}
+            self.assertFalse(all(torch.equal(drifted[k], valid_state[k]) for k in valid_state))
+
+            rejected, last_valid, restored = runner._save_rejected_checkpoint(2)
+
+            self.assertEqual(rejected, ckpt_dir / 'ac_weights_rejected_000002.pt')
+            self.assertTrue(rejected.is_file())
+            rejected_state = torch.load(rejected, map_location='cpu')
+            self.assertTrue(all(torch.equal(rejected_state[k], drifted[k]) for k in drifted))
+            self.assertEqual(last_valid, valid)
+            self.assertTrue(restored)
+            # The public export is the pre-drift checkpoint again, not the rejected one.
+            self.assertEqual((ckpt_dir / 'ac_weights_last.pt').read_bytes(), valid_bytes)
+            restored_state = torch.load(ckpt_dir / 'ac_weights_last.pt', map_location='cpu')
+            self.assertTrue(all(torch.equal(restored_state[k], valid_state[k]) for k in valid_state))
+            self.assertTrue((ckpt_dir / 'body_latest.jit').is_file())
+            self.assertTrue((ckpt_dir / 'adaptation_module_latest.jit').is_file())
+
+
+def _load_forward_env_class():
+    """Load T3ForwardEnv on CPU: stub isaacgym and the LeggedRobot base so the
+    module imports without Isaac Gym; the methods under test never touch them."""
+    import types
+    if 'isaacgym' not in sys.modules:
+        isaacgym_stub = types.ModuleType('isaacgym')
+        torch_utils = types.ModuleType('isaacgym.torch_utils')
+        torch_utils.quat_apply = lambda q, v: v
+        torch_utils.normalize = lambda v: v / v.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+        # legged_robot does `from isaacgym.torch_utils import *`; give the stub
+        # an explicit export list so the star import is well-defined.
+        torch_utils.__all__ = ['quat_apply', 'normalize']
+        isaacgym_stub.torch_utils = torch_utils
+        # legged_robot imports these names at module level; the tests never
+        # call into them, empty stand-ins are enough.
+        isaacgym_stub.gymtorch = types.ModuleType('isaacgym.gymtorch')
+        isaacgym_stub.gymapi = types.ModuleType('isaacgym.gymapi')
+        isaacgym_stub.gymutil = types.ModuleType('isaacgym.gymutil')
+        isaacgym_stub.terrain_utils = types.ModuleType('isaacgym.terrain_utils')
+        sys.modules['isaacgym'] = isaacgym_stub
+        sys.modules['isaacgym.torch_utils'] = torch_utils
+    import go1_gym.envs.base.legged_robot as legged_robot_module
+    import go1_gym.envs.go1.velocity_tracking as velocity_tracking_module
+
+    class _StubLeggedRobot:
+        def compute_reward(self):
+            # Upstream zeroes the buffer and runs the registered reward terms;
+            # the stub has none, the T3 course term is added by the subclass.
+            self.rew_buf[:] = 0.
+
+        def step(self, actions):
+            # Mimic LeggedRobot.step: commands are resampled BEFORE the reward
+            # is computed, so self.commands already holds the NEXT command.
+            self.commands = self.next_commands
+            self.compute_reward()
+            return None, None, self.rew_buf.clone(), None, {}
+
+    original_robot = legged_robot_module.LeggedRobot
+    original_easy = velocity_tracking_module.VelocityTrackingEasyEnv
+    legged_robot_module.LeggedRobot = _StubLeggedRobot
+    velocity_tracking_module.VelocityTrackingEasyEnv = _StubLeggedRobot
+    try:
+        module = _load_by_path('t3_forward_env_under_test', 'go1_gym/envs/go1/t3_forward_env.py')
+        return module.T3ForwardEnv
+    finally:
+        legged_robot_module.LeggedRobot = original_robot
+        velocity_tracking_module.VelocityTrackingEasyEnv = original_easy
+
+
+class PreStepCommandReward(unittest.TestCase):
+    """Course-tracking penalty must score the command the robot acted on, not
+    the command resampled inside LeggedRobot.step before compute_reward."""
+
+    def _make_env(self, cls, acted_command, next_command, velocity):
+        env = cls.__new__(cls)
+        env.commands = torch.tensor([[acted_command], [acted_command]])
+        env.next_commands = torch.tensor([[next_command], [next_command]])
+        env.course_forward_velocity = torch.tensor([velocity, velocity])
+        env.rew_buf = torch.zeros(2)
+        env.episode_sums = {'total': torch.zeros(2)}
+        env.course_tracking_weight = 1.0
+        env.course_step_weight = 1.0
+        env.straightness_step_weight = 0.0
+        env._step_forward_command = None
+        # Fields T3ForwardEnv.step reads for the rollout ledger / target pacing.
+        env.target_substep = 0
+        env.target_ticks = 2
+        env.extras = {}
+        env.env_command_bins = torch.zeros(2)
+        env.time_out_buf = torch.zeros(2, dtype=torch.bool)
+        env.num_train_envs = 2
+        env.base_lin_vel = torch.zeros(2, 3)
+        env.base_lin_vel[:, 0] = velocity
+        env.lateral_offset = torch.zeros(2)
+        env.heading_error = torch.zeros(2)
+        # Geometry compute_reward reads: robot on the +x course at the origin,
+        # upright, moving at `velocity` along the course.
+        env.base_pos = torch.zeros(2, 3)
+        env.base_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]])
+        env.forward_vec = torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        env.course_origin_xy = torch.zeros(2, 2)
+        env.course_forward_xy = torch.tensor([[1.0, 0.0], [1.0, 0.0]])
+        env.root_states = torch.zeros(2, 13)
+        env.root_states[:, 7] = velocity
+        env.projected_gravity = torch.tensor([[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]])
+        env.validation_active = False
+        return env
+
+    def test_penalty_uses_pre_step_command_on_resampling_step(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, acted_command=0.4, next_command=0.2, velocity=0.4)
+        _, _, _, info = env.step(torch.zeros(2, 2))
+        # Robot moved exactly at the acted-on command: zero penalty even though
+        # self.commands now holds the next (0.2) command.
+        self.assertAlmostEqual(float(env.rew_buf[0]), 0.0, places=7)
+        self.assertTrue(torch.equal(env._step_forward_command, torch.tensor([0.4, 0.4])))
+        # The rollout ledger also reports the acted-on command.
+        self.assertTrue(torch.equal(info['forward_command'], torch.tensor([0.4, 0.4])))
+
+    def test_penalty_matches_pre_step_error_not_post_step(self):
+        cls = _load_forward_env_class()
+        # Acted-on command 0.4, robot at 0.4: zero error. The resampled next
+        # command is -0.6, so scoring against it would give error 1.0 (full
+        # penalty). The penalty is sign-symmetric, hence the asymmetric setup.
+        env = self._make_env(cls, acted_command=0.4, next_command=-0.6, velocity=0.4)
+        env.step(torch.zeros(2, 2))
+        self.assertAlmostEqual(float(env.rew_buf[0]), 0.0, places=7)
+        wrong = course_reward.course_tracking_penalty(torch.tensor([1.0]), SIGMA)[0]
+        self.assertGreater(float(wrong), 0.9)
+        self.assertNotAlmostEqual(float(env.rew_buf[0]), -float(wrong), places=6)
+
+    def test_fallback_when_no_step_captured(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, acted_command=0.4, next_command=0.4, velocity=0.3)
+        env.compute_reward()  # direct call without step(): fall back to self.commands
+        expected = course_reward.course_tracking_penalty(torch.tensor([-0.1]), SIGMA)[0]
+        self.assertAlmostEqual(float(env.rew_buf[0]), -float(expected), places=6)
 
 
 if __name__ == '__main__':

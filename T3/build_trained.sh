@@ -1,22 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { printf 'Usage: bash T3/build_trained.sh RUN_DIR [IMAGE_TAG]\n'; }
-die() { printf 'T3 build: %s\n' "$*" >&2; exit 1; }
+usage() { printf 'Usage: bash T3/build_trained.sh RUN_DIR [IMAGE_TAG] [--no-shaping]\n'; }
+die() { printf 'T3 build: %s\\n' "$*" >&2; exit 1; }
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     usage
     exit 0
 fi
-if (($# < 1 || $# > 2)); then
+# --no-shaping bakes the pilot-v2 acceptance configuration into the image:
+# manual controller shaping off, validated heading gain kept. The public
+# launcher forwards only ODOM_SOURCE/NAV_MODE into the Participant container,
+# so host-side T3_* exports cannot reach the controller — the image ENV is
+# the only reliable place to pin the tuning surface for evaluation.
+no_shaping=false
+args=()
+for arg in "$@"; do
+    if [[ "$arg" == --no-shaping ]]; then
+        no_shaping=true
+    else
+        args+=("$arg")
+    fi
+done
+if ((${#args[@]} < 1 || ${#args[@]} > 2)); then
     usage >&2
     exit 2
 fi
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-[[ -d "$1" ]] || die "experiment directory not found: $1"
-run_dir=$(cd -- "$1" && pwd)
-image=${2:-go1-participant:t3-trained}
+[[ -d "${args[0]}" ]] || die "experiment directory not found: ${args[0]}"
+run_dir=$(cd -- "${args[0]}" && pwd)
+image=${args[1]:-go1-participant:t3-trained}
 checkpoint_files=(checkpoints/ac_weights_last.pt checkpoints/adaptation_module_latest.jit checkpoints/body_latest.jit)
 for file in experiment.txt initial-checkpoint.sha256 training.patch dependencies.txt training.log \
     trained-checkpoints.sha256 walk_these_ways.npz "${checkpoint_files[@]}"; do
@@ -63,6 +77,10 @@ except BadZipFile as error:
 PY
 
 cp -- "$repo/Dockerfile" "$repo/.dockerignore" "$context/"
+if "$no_shaping"; then
+    # Pilot-v2 acceptance image: no manual shaping, validated heading gain kept.
+    printf '\nENV T3_FORWARD_BOOST_MPS=0 T3_START_RAMP_S=0 T3_LATERAL_BIAS_MPS=0 T3_HEADING_GAIN=2.4\n' >> "$context/Dockerfile"
+fi
 cp -R -- "$repo/T2/t2_checked/"{model,vendor,NOTICE-go1-MIT.txt,requirements.lock,safety_block.py,collision_guard.py,t2_collision_pairs.csv} \
     "$context/T2/t2_checked/"
 cp -- "$repo/T3/"{policy.py,controller.py,participant.py} "$context/T3/"

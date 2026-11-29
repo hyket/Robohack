@@ -66,10 +66,10 @@ index 0000000..33d95ae
 +    return 1.0 - torch.exp(-torch.square(error_mps) / sigma)
 diff --git a/go1_gym/envs/go1/t3_forward_env.py b/go1_gym/envs/go1/t3_forward_env.py
 new file mode 100644
-index 0000000..da9f72f
+index 0000000..d4e2223
 --- /dev/null
 +++ b/go1_gym/envs/go1/t3_forward_env.py
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,173 @@
 +from math import radians, sin
 +
 +import isaacgym
@@ -103,6 +103,8 @@ index 0000000..da9f72f
 +        self.straightness_weight = straightness_weight
 +        self.course_tracking_weight = course_tracking_weight
 +        self.validation_active = False
++        # Forward command captured BEFORE LeggedRobot.step resamples commands.
++        self._step_forward_command = None
 +        super().__init__(*args, **kwargs)
 +
 +    def _init_command_distribution(self, env_ids):
@@ -191,7 +193,13 @@ index 0000000..da9f72f
 +            # Speed error along the initial course, not the body x-axis: pilot v1
 +            # showed body-frame tracking lets curved gaits satisfy the command.
 +            # exp(-e²/σ) shape matches the upstream tracking bonus (bounded, zero cost at e=0).
-+            forward_error = self.course_forward_velocity - self.commands[:, 0]
++            # Score against the command captured BEFORE LeggedRobot.step resampled
++            # commands: on resampling steps self.commands already holds the NEXT
++            # command while the robot acted on the previous one.
++            command = self._step_forward_command
++            if command is None:
++                command = self.commands[:, 0]
++            forward_error = self.course_forward_velocity - command
 +            penalty = course_tracking_penalty(forward_error, self.COURSE_TRACKING_SIGMA) * self.course_step_weight
 +            self.rew_buf.sub_(penalty)
 +            self.episode_sums["total"].sub_(penalty)
@@ -222,6 +230,10 @@ index 0000000..da9f72f
 +        self.target_substep = 0
 +        self.extras.pop("train/episode", None)
 +        forward_command = self.commands[:, 0].clone()
++        # LeggedRobot.step resamples commands before compute_reward runs; keep
++        # the command that was in effect for THIS step so the course-tracking
++        # penalty scores the acted-on command, not the next one.
++        self._step_forward_command = forward_command
 +        obs, privileged_obs, reward, done, info = LeggedRobot.step(self, actions)
 +        # Keep rollout data on the simulation device. The command may have changed in reset_idx.
 +        info.update(privileged_obs=privileged_obs, env_bins=self.env_command_bins,
@@ -232,7 +244,7 @@ index 0000000..da9f72f
 +                    course_tracking_weight=self.course_tracking_weight)
 +        return obs, reward, done, info
 diff --git a/go1_gym_learn/ppo_cse/__init__.py b/go1_gym_learn/ppo_cse/__init__.py
-index f1b0bdd..7fd78ab 100755
+index f1b0bdd..381805b 100755
 --- a/go1_gym_learn/ppo_cse/__init__.py
 +++ b/go1_gym_learn/ppo_cse/__init__.py
 @@ -59,13 +59,71 @@ class RunnerArgs(PrefixProto, cli=False):
@@ -320,7 +332,13 @@ index f1b0bdd..7fd78ab 100755
              # load pretrained weights from resume_path
              from ml_logger import ML_Logger
              loader = ML_Logger(root="http://escher.csail.mit.edu:8080",
-@@ -104,19 +165,26 @@ class Runner:
+@@ -101,22 +162,32 @@ class Runner:
+         self.tot_time = 0
+         self.current_learning_iteration = 0
+         self.last_recording_it = 0
++        self.last_valid_checkpoint = None
++        self.rejected_checkpoint = None
++        self.init_weights = init_weights
  
          self.env.reset()
  
@@ -350,7 +368,7 @@ index f1b0bdd..7fd78ab 100755
  
          obs_dict = self.env.get_observations()  # TODO: check, is this correct on the first step?
          obs, privileged_obs, obs_history = obs_dict["obs"], obs_dict["privileged_obs"], obs_dict["obs_history"]
-@@ -131,21 +199,33 @@ class Runner:
+@@ -131,21 +202,33 @@ class Runner:
          cur_reward_sum = torch.zeros(self.env.num_envs, dtype=torch.float, device=self.device)
          cur_episode_length = torch.zeros(self.env.num_envs, dtype=torch.float, device=self.device)
  
@@ -394,7 +412,7 @@ index f1b0bdd..7fd78ab 100755
                      obs, privileged_obs, obs_history = obs_dict["obs"], obs_dict["privileged_obs"], obs_dict[
                          "obs_history"]
  
-@@ -153,6 +233,19 @@ class Runner:
+@@ -153,6 +236,19 @@ class Runner:
                          self.device), obs_history.to(self.device), rewards.to(self.device), dones.to(self.device)
                      self.alg.process_env_step(rewards[:num_train_envs], dones[:num_train_envs], infos)
  
@@ -414,7 +432,7 @@ index f1b0bdd..7fd78ab 100755
                      if 'train/episode' in infos:
                          with logger.Prefix(metrics="train/episode"):
                              logger.store_metrics(**infos['train/episode'])
-@@ -183,11 +276,9 @@ class Runner:
+@@ -183,11 +279,9 @@ class Runner:
                      if 'curriculum/distribution' in infos:
                          distribution = infos['curriculum/distribution']
  
@@ -429,7 +447,7 @@ index f1b0bdd..7fd78ab 100755
                  self.alg.compute_returns(obs_history[:num_train_envs], privileged_obs[:num_train_envs])
  
                  if it % curriculum_dump_freq == 0:
-@@ -202,11 +293,11 @@ class Runner:
+@@ -202,11 +296,11 @@ class Runner:
                                           path=f"curriculum/distribution.pkl", append=True)
  
              mean_value_loss, mean_surrogate_loss, mean_adaptation_module_loss, mean_decoder_loss, mean_decoder_loss_student, mean_adaptation_module_test_loss, mean_decoder_test_loss, mean_decoder_test_loss_student = self.alg.update()
@@ -444,7 +462,7 @@ index f1b0bdd..7fd78ab 100755
                  time_elapsed=logger.since('start'),
                  time_iter=logger.split('epoch'),
                  adaptation_loss=mean_adaptation_module_loss,
-@@ -222,57 +313,111 @@ class Runner:
+@@ -222,57 +316,157 @@ class Runner:
              if RunnerArgs.save_video_interval:
                  self.log_video(it)
  
@@ -510,13 +528,19 @@ index f1b0bdd..7fd78ab 100755
 +            self.current_learning_iteration = it + 1
 +
 +            if getattr(self.alg, "reference_kl_stop", False):
-+                # Hard accumulated-KL gate: stop the whole run, not just this epoch,
-+                # keep the drifted weights and record why training ended.
-+                self._save_checkpoint(it + 1)
++                # Hard accumulated-KL gate: stop the whole run, not just this epoch.
++                # The gate is checked AFTER the update, so this iteration's weights
++                # already drifted past the anchor: keep them for audit, but clearly
++                # REJECTED — they must never be handed out as the valid "last".
++                checkpoint, last_valid, restored = self._save_rejected_checkpoint(it + 1)
 +                if kl_stop_report is not None:
 +                    kl_stop_report(dict(iteration=it + 1, reason="reference_kl_max_exceeded",
 +                                        reference_kl=self.alg.last_reference_kl,
-+                                        reference_kl_max=self.alg.reference_kl_max))
++                                        reference_kl_max=self.alg.reference_kl_max,
++                                        rejected_checkpoint=str(checkpoint) if checkpoint is not None else None,
++                                        last_valid_checkpoint=str(last_valid) if last_valid is not None else None,
++                                        init_weights=str(self.init_weights) if self.init_weights is not None else None,
++                                        last_export_restored=restored))
 +                break
 +
 +            if validation is None:
@@ -535,8 +559,51 @@ index f1b0bdd..7fd78ab 100755
 +
 +    def _validate_checkpoint(self, validation, iteration):
 +        checkpoint = self._save_numbered_checkpoint(iteration)
++        self.last_valid_checkpoint = checkpoint
 +        episodes = validation.evaluate(checkpoint)
 +        return episodes is not None and validation.record(iteration, checkpoint.name, episodes)
++
++    def _save_rejected_checkpoint(self, iteration):
++        """Save the KL-rejected weights under an explicit name and keep the
++        exported "last" pointing at the last VALID checkpoint (the state before
++        the offending iteration).  Returns (rejected_path, last_valid_path,
++        last_export_restored)."""
++        self.rejected_checkpoint = None
++        restored = False
++        if self.checkpoint_dir is not None:
++            self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
++            rejected = self.checkpoint_dir / f"ac_weights_rejected_{iteration:06d}.pt"
++            staging = rejected.with_suffix(".tmp")
++            torch.save(self.alg.actor_critic.state_dict(), staging)
++            staging.replace(rejected)
++            self.rejected_checkpoint = rejected
++            if self.last_valid_checkpoint is not None:
++                # Roll the public export back to the pre-drift checkpoint so
++                # ac_weights_last.pt / *_latest.jit never contain rejected weights.
++                self.alg.actor_critic.load_state_dict(
++                    torch.load(self.last_valid_checkpoint, map_location="cpu"))
++                self._export_local_checkpoint(self.last_valid_checkpoint)
++                restored = True
++            else:
++                # Gate tripped before any valid checkpoint existed: do NOT
++                # create ac_weights_last.pt; the report points at init weights.
++                last = self.checkpoint_dir / "ac_weights_last.pt"
++                if last.exists():
++                    last.unlink()
++            return rejected, self.last_valid_checkpoint, restored
++
++        # ml_logger path (no local checkpoint dir): keep the drifted weights
++        # under a rejected name and never publish them as ac_weights_last.pt.
++        filename = f"ac_weights_rejected_{iteration:06d}.pt"
+         with logger.Sync():
+-            logger.torch_save(self.alg.actor_critic.state_dict(), f"checkpoints/ac_weights_{it:06d}.pt")
+-            logger.duplicate(f"checkpoints/ac_weights_{it:06d}.pt", f"checkpoints/ac_weights_last.pt")
+-
+-            path = './tmp/legged_data'
+-
++            logger.torch_save(self.alg.actor_critic.state_dict(), f"checkpoints/{filename}")
++        self.rejected_checkpoint = f"checkpoints/{filename}"
++        return self.rejected_checkpoint, self.last_valid_checkpoint, restored
 +
 +    def _save_numbered_checkpoint(self, iteration):
 +        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -564,17 +631,14 @@ index f1b0bdd..7fd78ab 100755
 +
 +    def _save_checkpoint(self, iteration):
 +        if self.checkpoint_dir is not None:
-+            self._export_local_checkpoint(self._save_numbered_checkpoint(iteration))
++            checkpoint = self._save_numbered_checkpoint(iteration)
++            self._export_local_checkpoint(checkpoint)
++            self.last_valid_checkpoint = checkpoint
 +            return
 +
 +        actor_critic = self.alg.actor_critic
 +        filename = f"ac_weights_{iteration:06d}.pt"
-         with logger.Sync():
--            logger.torch_save(self.alg.actor_critic.state_dict(), f"checkpoints/ac_weights_{it:06d}.pt")
--            logger.duplicate(f"checkpoints/ac_weights_{it:06d}.pt", f"checkpoints/ac_weights_last.pt")
--
--            path = './tmp/legged_data'
--
++        with logger.Sync():
 +            logger.torch_save(actor_critic.state_dict(), f"checkpoints/{filename}")
 +            logger.duplicate(f"checkpoints/{filename}", "checkpoints/ac_weights_last.pt")
 +            path = "./tmp/legged_data"
@@ -786,7 +850,7 @@ index 0000000..a48d783
 +        return True
 +    return reference_kl > reference_kl_max
 diff --git a/scripts/train.py b/scripts/train.py
-index d6aa3d2..d7e2e57 100755
+index d6aa3d2..ee11bc8 100755
 --- a/scripts/train.py
 +++ b/scripts/train.py
 @@ -1,35 +1,277 @@
@@ -1116,7 +1180,7 @@ index d6aa3d2..d7e2e57 100755
      Cfg.rewards.use_terminal_foot_height = False
      Cfg.rewards.use_terminal_body_height = True
      Cfg.rewards.terminal_body_height = 0.05
-@@ -148,109 +375,246 @@ def train_go1(headless=True):
+@@ -148,109 +375,254 @@ def train_go1(headless=True):
      Cfg.rewards.only_positive_rewards_ji22_style = True
      Cfg.rewards.sigma_rew_neg = 0.02
  
@@ -1435,9 +1499,17 @@ index d6aa3d2..d7e2e57 100755
 +        def report_kl_stop(event):
 +            (run_dir / "kl-stop.json").write_text(json.dumps(event, indent=2, allow_nan=False) + "\n",
 +                                                  encoding="utf-8")
++            rejected = event.get("rejected_checkpoint")
++            last_valid = event.get("last_valid_checkpoint")
++            if last_valid:
++                outcome = f"Rejected weights kept at {rejected}; last export restored to {last_valid}."
++            else:
++                outcome = (f"Rejected weights kept at {rejected}; no valid checkpoint existed yet, "
++                           f"ac_weights_last.pt was NOT created (start from init weights "
++                           f"{event.get('init_weights')}).")
 +            print(f"Reference KL gate tripped at iteration {event['iteration']}: "
 +                  f"KL {event['reference_kl']} > {event['reference_kl_max']}. "
-+                  f"Checkpoint saved; see {run_dir / 'kl-stop.json'}", flush=True)
++                  f"{outcome} See {run_dir / 'kl-stop.json'}", flush=True)
 +
 +        runner = Runner(HistoryWrapper(env), device=device, init_weights=weights, checkpoint_dir=run_dir / "checkpoints")
 +        runner.learn(num_learning_iterations=iterations, init_at_random_ep_len=True,

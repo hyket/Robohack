@@ -51,7 +51,9 @@ Usage: bash T3/train.sh [options]
                       regularize against the starting policy (default 0)
   --reference-kl-max V
                       stop the whole run once accumulated reference KL exceeds
-                      this value; saves the checkpoint and kl-stop.json (default 0, disabled)
+                      this value; rejected weights are kept for audit, the export
+                      rolls back to the last valid checkpoint, kl-stop.json records
+                      both paths (default 0, disabled)
   --course-tracking-weight W
                       per-step speed-along-course tracking penalty weight,
                       same units as the upstream tracking bonus (default 0)
@@ -360,6 +362,14 @@ fi
 for file in ac_weights_last.pt adaptation_module_latest.jit body_latest.jit; do
     [[ -s "$run_dir/checkpoints/$file" ]] || die "missing training output: $run_dir/checkpoints/$file"
 done
+# A KL-stopped run may have no valid "last" export (gate tripped before the first
+# valid checkpoint). Never hand rejected weights to the Participant silently.
+if [[ -s "$run_dir/kl-stop.json" ]]; then
+    if [[ ! -s "$run_dir/checkpoints/ac_weights_last.pt" ]]; then
+        die "run stopped on the reference KL gate before any valid checkpoint: no weights to export. See $run_dir/kl-stop.json (rejected weights kept for audit; restart from the init checkpoint)"
+    fi
+    printf 'T3 train: reference KL gate tripped; exporting the last VALID checkpoint (see %s/kl-stop.json)\n' "$run_dir" >&2
+fi
 (
     cd -- "$repo"
     OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$python" -m T3.checkpoints.convert \

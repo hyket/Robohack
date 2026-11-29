@@ -130,7 +130,18 @@ def main():
                         help='median time limit for the selected trained run')
     parser.add_argument('--min-successes', type=int, default=1,
                         help='required successes for the selected trained run (default 1)')
+    parser.add_argument('--no-shaping', action='store_true',
+                        help='measure candidates without manual controller shaping '
+                             '(bake T3_FORWARD_BOOST_MPS/T3_START_RAMP_S/T3_LATERAL_BIAS_MPS=0 '
+                             'into candidate images; heading gain stays at the code default 2.4). '
+                             'Required for the pilot v2 acceptance series.')
+    parser.add_argument('--validated', action='store_true',
+                        help='measure candidates with the validated controller defaults baked '
+                             'into controller.py (boost 0.24 m/s, ramp 0.65 s, bias +0.06 m/s); '
+                             'the pre-pilot-v2 behaviour of this evaluator')
     args = parser.parse_args(sys.argv[2:])
+    if args.no_shaping and args.validated:
+        parser.error('--no-shaping and --validated are mutually exclusive')
     if not 0.1 <= args.speed <= 0.6 or args.count < 1:
         parser.error('speed must be 0.1..0.6 m/s and episode count must be positive')
     if args.max_median_time is not None and not 0 < args.max_median_time <= 90:
@@ -165,6 +176,7 @@ def main():
                'speed_mps': args.speed, 'episodes_per_candidate': args.count,
                'rank_by': args.rank_by, 'max_median_time_s': args.max_median_time,
                'min_successes': args.min_successes,
+               'controller_shaping': 'validated' if args.validated else 'none',
                'input_dirs': [str(root) for root in roots], 'candidates': []}
     candidates = [(run, None) for run in runs]
     if args.baseline_image:
@@ -190,7 +202,13 @@ def main():
                 manifest = run / 'trained-checkpoints.sha256'
                 if not manifest.is_file() or not manifest.stat().st_size:
                     raise ValueError('missing or empty trained-checkpoints.sha256')
-                run_logged(['bash', str(t3_dir / 'build_trained.sh'), str(run), image], directory / 'build.log')
+                # The public launcher forwards only ODOM_SOURCE/NAV_MODE into the
+                # Participant container, so host T3_* exports never reach the
+                # controller: no-shaping must be baked into the image itself.
+                build_command = ['bash', str(t3_dir / 'build_trained.sh'), str(run), image]
+                if args.no_shaping:
+                    build_command.append('--no-shaping')
+                run_logged(build_command, directory / 'build.log')
                 shutil.copyfile(manifest, directory / manifest.name)
             stage = 'demo'
             traces = directory / 'episodes'
