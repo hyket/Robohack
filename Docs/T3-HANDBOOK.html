@@ -211,7 +211,9 @@
         <li><a href="#learn">Обучение на RTX</a></li>
         <li><a href="#transfer">Перенос на Mac</a></li>
         <li><a href="#evaluate">Проверка в MuJoCo</a></li>
-        <li><a href="#results">Что удалось измерить</a></li>
+        <li><a href="#results">История и результаты</a></li>
+        <li><a href="#validation-journal">Журнал проверок</a></li>
+        <li><a href="#next">Следующие эксперименты</a></li>
         <li><a href="#read">Код и диагностика</a></li>
         <li><a href="#course">Уроки из Боталки</a></li>
         <li><a href="#notes">Заметки и источники</a></li>
@@ -225,7 +227,7 @@
           <dt><a href="#evaluate">Увидеть Go1 в движении</a></dt>
           <dd>На Mac в Lima или на Linux с Docker соберите стоковый образ, проверьте <code>ping</code> и запустите один эпизод. Для проверки устойчивости повторите серию из десяти.</dd>
           <dt><a href="#learn">Начать или найти обучение</a></dt>
-          <dd>На ПК с NVIDIA запустите короткую проверку Isaac Gym и затем A/B. Если прогоны уже идут, найдите группу в W&amp;B и папку, напечатанную в Ubuntu.</dd>
+          <dd>На ПК с NVIDIA запустите короткую проверку Isaac Gym и затем A/B. Историю завершённых запусков и выбранные веса смотрите в <a href="#results">результатах</a>.</dd>
           <dt><a href="#transfer">Проверить готовый эксперимент</a></dt>
           <dd>Перенесите группу целиком, соберите образ выбранного чекпойнта и прогоните его рядом со стоком в одном MuJoCo.</dd>
           <dt><a href="#read">Прочитать и запустить код на одном кадре</a></dt>
@@ -411,13 +413,13 @@
         </div>
         <p>Короткие упавшие эпизоды могли бы выглядеть ровными, поэтому сначала сравниваем число успешных проходов. В Isaac Gym для чекпойнтов с успешным стартовым эталоном действует допуск <var>T</var><sub>med</sub> ≤ 1,10·<var>T</var><sub>med,0</sub>. При исходной медиане 6,0 с порог равен 6,6 с. Среди допустимых кандидатов повышаем число успехов, затем снижаем медианный пик, затем время. В MuJoCo у команды свой порог 9 с и ориентир 10/10. Это разные проверки. <a href="../T3/training/walk-these-ways.patch">Формулы сбора и отбора в Isaac</a> · <a href="../T3/straight_metrics.py">Метрики траектории MuJoCo</a></p>
 
-        <h3>Математика следующих экспериментов</h3>
-        <p class="lede">Далее три предложения для будущих сравнений. В текущем A/B работают описанные выше штраф, порог KL внутри одного rollout и отбор по валидации.</p>
-        <p><strong>KL к замороженной базовой политике.</strong> Берём снимок удачных весов <var>π</var><sub>ref</sub> и сравниваем распределения новой и базовой политики на одинаковых историях. Коэффициент <var>β</var> задаёт цену отклонения. Высокий <var>β</var> может сдержать полезную адаптацию, поэтому оцениваем снос и надёжность. В текущем KL-пороге эталон обновляется с каждым rollout. Здесь он фиксирован между итерациями.</p>
+        <h3>Ограничения при дообучении</h3>
+        <p class="lede">Ночная очередь уже поддерживает KL к стартовой политике и плавное включение штрафа. Residual RL и подбор параметров входят в план следующих проверок.</p>
+        <p><strong>KL к замороженной стартовой политике.</strong> Флаг <code>--reference-kl-weight</code> задаёт <var>β</var>, цену отклонения от распределения действий исходного чекпойнта <var>π</var><sub>ref</sub> на тех же историях. Высокий <var>β</var> может сдержать полезную адаптацию. В обычном <code>--target-kl</code> эталоном служит политика, собравшая текущий rollout. При регуляризации <var>π</var><sub>ref</sub> фиксирована на весь прогон. В обоих осторожных продолжениях <var>β</var>=0,02. <a href="../T3/training/walk-these-ways.patch">KL в функции потерь</a></p>
         <div class="formula"><var>J</var><sub>anchor</sub> = <var>J</var> + <var>β</var> · mean<sub>h</sub>[<var>D</var><sub>KL</sub>(<var>π</var><sub>ref</sub>(·|<var>h</var>) ‖ <var>π</var><sub>θ</sub>(·|<var>h</var>))].</div>
         <p><strong>Residual RL.</strong> За базовое действие берём среднее замороженной модели <var>a</var><sub>base</sub>. Дополнительная обучаемая сеть <var>f</var><sub>θ</sub> выдаёт поправку. Нулевая инициализация её последнего слоя воспроизводит базовое действие в начале опыта. Функция <var>tanh</var> ограничивает поправку по каждой координате. При <var>α</var>=0,10 её верхняя граница для <code>thigh</code> до контроллера равна 0,025 рад, примерно 1,43°. Это пример масштаба, который ещё нужно проверить. Итоговое действие проходит штатное преобразование в углы и проверку Safety Block. <a href="https://arxiv.org/abs/1812.03201">Johannink и др. · Residual Reinforcement Learning</a></p>
         <div class="formula"><var>a</var> = clip(<var>a</var><sub>base</sub> + <var>α</var> · tanh(<var>f</var><sub>θ</sub>(<var>h</var>)), −10, 10).</div>
-        <p><strong>Curriculum и подбор параметров.</strong> Например, наращиваем вес штрафа <var>w</var> от нуля до 0,5 за <var>K</var> итераций и сохраняем задачу на 3 м. На середине такой шкалы вес равен 0,25. Проверку на 10 м имеет смысл провести отдельно, чтобы увидеть накопленный снос. В Optuna можно подбирать <var>w</var>, <var>η</var> и позднее <var>β</var>. Оцениваем комбинации на одинаковых проверках и выбираем меньший снос среди кандидатов, прошедших пороги надёжности и времени. Для раннего отсечения сначала сверяем, предсказывает ли ранняя метрика итог в MuJoCo. <a href="https://icml.cc/2009/papers/119.pdf">Bengio и др. · Curriculum Learning</a> · <a href="https://arxiv.org/abs/1907.10902">Akiba и др. · Optuna</a> · <a href="../T3/EXPERIMENTS.md">Порядок экспериментов</a></p>
+        <p><strong>Curriculum и подбор параметров.</strong> Флаг <code>--straightness-ramp</code> поднимает вес штрафа от нуля до заданного <code>--straightness-weight</code> за <var>K</var> итераций. В формуле ниже целевой вес равен 0,5, а на середине шкалы он равен 0,25. В ночной ветке <code>gentle-curriculum</code> целевой вес был 0,25 при <var>K</var>=200. Для подбора <var>w</var>, <var>η</var> и <var>β</var> в Optuna сначала нужно проверить, предсказывают ли ранние метрики результат в MuJoCo. <a href="https://icml.cc/2009/papers/119.pdf">Bengio и др. · Curriculum Learning</a> · <a href="https://arxiv.org/abs/1907.10902">Akiba и др. · Optuna</a> · <a href="#next">Порядок экспериментов</a></p>
         <div class="formula"><var>w</var><sub>k</sub> = 0,5 · min(1, <var>k</var> / <var>K</var>), &nbsp; <var>K</var> &gt; 0.</div>
       </section>
 
@@ -425,7 +427,7 @@
         <h2 id="learn-title">Обучение на RTX</h2>
         <p class="lede">Обучение идёт в Isaac Gym на Linux x86‑64 с NVIDIA. Экспортированные веса можно независимо проверить в MuJoCo на Mac или Linux.</p>
         <h3>Подготовленный WSL</h3>
-        <p>Откройте Ubuntu и перейдите в существующий рабочий каталог. Если A/B уже запущен, читайте журнал и W&amp;B из другой вкладки. Этот процесс держит блокировку общего кэша.</p>
+        <p>Откройте Ubuntu и перейдите в существующий рабочий каталог. Во время обучения тренер держит блокировку общего кэша. Журналы и графики можно читать из другой вкладки.</p>
         <figure class="terminal"><figcaption>Проверить рабочую копию и GPU в Ubuntu</figcaption><pre tabindex="0"><code>cd ~/Robohack
 git status --short --branch
 git log -1 --oneline
@@ -459,9 +461,9 @@ printf '\n'</code></pre></figure>
         <figure class="terminal"><figcaption>Запустить обе ветки A/B</figcaption><pre tabindex="0"><code>bash T3/train_straight.sh --wandb-online 400 0.5
 unset WANDB_API_KEY</code></pre></figure>
         <p>Флаг <code>--wandb-online</code> идёт перед числами. Скрипт печатает <code>A/B results:</code> и путь к группе <code>straightness-*</code>. Откройте Workspace нужного проекта и выберите группу с этим именем. Появление только ветки <code>-straightness</code> во время её работы ожидаемо: <code>-control</code> стартует после первого успешного экспорта. При необходимости задайте свой <code>WANDB_RUN_GROUP</code> вместо автоматического имени и запишите его отдельно от имени каталога. Как альтернативы работают <code>bash T3/train_straight.sh --wandb 400 0.5</code> для офлайн W&amp;B или <code>bash T3/train_straight.sh 400 0.5</code> для локальных журналов без SDK. В офлайн-режиме сетевую синхронизацию можно запустить отдельно, когда она нужна.</p>
-        <div class="table">
+        <div class="table" tabindex="0" role="region" aria-labelledby="ab-settings">
           <table>
-            <caption>Контроль переменных в текущем A/B</caption>
+            <caption id="ab-settings">Настройки первого этапа A/B</caption>
             <thead><tr><th scope="col">Параметр</th><th scope="col">Обе ветки</th><th scope="col">Различие</th></tr></thead>
             <tbody>
               <tr><th scope="row">Старт</th><td>Опубликованные веса Walk These Ways. Seed 42. 1024 обучающих среды. PPO learning rate 5e−5, адаптация 1e−4.</td><td>Вес штрафа <strong>0,5</strong> в <code>straightness</code>, <strong>0</strong> в <code>control</code>.</td></tr>
@@ -473,6 +475,10 @@ unset WANDB_API_KEY</code></pre></figure>
         </div>
         <p>Валидация Isaac сначала фильтрует чекпойнты по времени. Если исходная политика имела успехи, их медиана с запасом 10% становится границей. Среди допустимых вариантов сначала выигрывает число успехов, затем меньший медианный пиковый снос, затем меньшее медианное время. Итоговый чекпойнт может оказаться раньше последней итерации. <a href="../T3/train_straight.sh">Запуск A/B</a> · <a href="../T3/training/walk-these-ways.patch">Настройка и отбор</a></p>
 
+        <h3>Запустить ночную очередь с локальными журналами</h3>
+        <figure class="terminal"><figcaption id="night-command">В Ubuntu · A/B и два продолжения</figcaption><pre tabindex="0" role="region" aria-labelledby="night-command"><code>bash T3/train_straight.sh --night-hours 10 400 0.5</code></pre></figure>
+        <p>Команда задаёт лимит 10 часов для всей очереди и до 400 итераций на каждую ветку первого этапа. Скрипт печатает <code>Night results:</code> с каталогом серии и пишет туда <code>batch.log</code>. После A/B он сверяет успешные проходы, медианное время и худший снос в Isaac Gym. В <code>decision.json</code> остаются оценки и стартовый чекпойнт для двух продолжений. При недостатке данных очередь завершается после A/B. Проверка в MuJoCo запускается <a href="#evaluate">отдельной командой</a>. <a href="../T3/TRAINING.md">Параметры ночного запуска</a></p>
+
         <h3>Что читать во время запуска</h3>
         <figure class="terminal"><figcaption>Во второй вкладке Ubuntu</figcaption><pre tabindex="0"><code>cd ~/Robohack
 ls -td output/t3-training/straightness-*
@@ -482,13 +488,13 @@ tail -n 12 "$run/training.log"
 tail -n 3 "$run/metrics.jsonl"
 cat "$run/wandb_status.json"</code></pre></figure>
         <p>Дождитесь первых строк метрик. <code>training.log</code> хранит весь вывод, <code>metrics.jsonl</code> — по строке на итерацию, <code>validation.jsonl</code> — результаты отдельных проверок. Смотрите на номер итерации, время сбора и обновления, <code>forward_velocity_rmse_mps</code>, <code>course_forward_velocity_rmse_mps</code>, <code>lateral_offset_mae_m</code>, <code>lateral_offset_max_abs_m</code>, <code>heading_error_mae_deg</code>, <code>ppo_kl</code> и <code>ppo_kl_stopped</code>. Ошибка скорости — разница между целью и фактической скоростью. Вторая RMSE относится к проекции вдоль исходной оси, первая — к продольной скорости в системе корпуса. Средняя награда и максимум сноса за rollout выводятся для шага обучения и помогают понять динамику внутри одной ветки.</p>
-        <p>При онлайн-запуске <code>T3 W&amp;B: Live run</code> и <code>effective_mode</code> в <code>wandb_status.json</code> показывают, что реально запустилось. Если графики не появляются, проверьте адрес API, команду, проект и режим. При сбое онлайна тренер пытается открыть офлайн-прогон и пишет локальные JSONL даже без W&amp;B. Строка <code>Participant weights:</code> подтверждает экспорт одной ветки. Для всего A/B дождитесь <code>Both runs exported</code> и двух <code>trained-checkpoints.sha256</code>.</p>
+        <p>При онлайн-запуске <code>T3 W&amp;B: Live run</code> и <code>effective_mode</code> в <code>wandb_status.json</code> показывают, что реально запустилось. Если графики не появляются, проверьте адрес API, команду, проект и режим. При сбое онлайна тренер пытается открыть офлайн-прогон и пишет локальные JSONL даже без W&amp;B. Строка <code>Participant weights:</code> подтверждает экспорт одной ветки. Завершение обычного A/B отмечает <code>Both runs exported</code>. У ночной очереди итоговая строка <code>Night queue finished</code> содержит число экспортированных продолжений.</p>
         <p>Оцените длительность по нескольким устойчивым итерациям после старта и добавьте время валидаций, записи и экспорта. Оценка по первым шагам и по времени одной ветки приблизительная. Хронометраж <code>s/iter</code> показывает реальное время компьютера, а 12 и 90 с в проверках — время симуляции. <a href="../T3/TRAINING.md">Варианты коротких и ночных запусков</a></p>
       </section>
 
       <section id="transfer" aria-labelledby="transfer-title">
         <h2 id="transfer-title">Перенос эксперимента на Mac</h2>
-        <p class="lede">Подготовьте один ZIP с обеими ветками. Для локальной проверки и подтверждения обучения нужна история эксперимента от исходного до выбранного чекпойнта.</p>
+        <p class="lede">Подготовьте один ZIP со всей группой. Для локальной проверки и подтверждения обучения нужна история эксперимента от исходного до выбранного чекпойнта.</p>
         <h3>Что сохранится в архиве</h3>
         <div class="table">
           <table>
@@ -504,7 +510,7 @@ cat "$run/wandb_status.json"</code></pre></figure>
             </tbody>
           </table>
         </div>
-        <p>Архивируйте конкретный каталог из <code>A/B results:</code>. Оставьте <code>batch.log</code>, обе ветки, параметры, веса и журналы. Ключ W&amp;B живёт в окружении Bash и доступен SDK при запуске. Для переноса подходят каталог эксперимента и его локальные данные W&amp;B. Домашний каталог, кэш тренера, <code>.netrc</code>, файлы токенов и отладочные журналы SDK оставьте на ПК. Перед передачей просмотрите список файлов.</p>
+        <p>Архивируйте конкретный каталог из <code>A/B results:</code> или <code>Night results:</code>. Оставьте <code>batch.log</code>, все ветки, параметры, веса и журналы. Для ночной очереди добавьте <code>decision.json</code>. Ключ W&amp;B живёт в окружении Bash и доступен SDK при запуске. Для переноса подходят каталог эксперимента и его локальные данные W&amp;B. Домашний каталог, кэш тренера, <code>.netrc</code>, файлы токенов и отладочные журналы SDK оставьте на ПК. Перед передачей просмотрите список файлов.</p>
         <figure class="terminal"><figcaption>Ubuntu · упаковать конкретную завершённую группу</figcaption><pre tabindex="0"><code>cd ~/Robohack/output/t3-training
 group_name='straightness-REPLACE_WITH_PRINTED_SUFFIX'
 find "$group_name" -name trained-checkpoints.sha256 -print
@@ -515,7 +521,7 @@ zip -r "$archive" "$group_name" \
 unzip -tq "$archive"
 unzip -Z1 "$archive"</code></pre></figure>
         <p>Скопируйте ZIP согласованным каналом переноса файлов. На Mac поместите его в Downloads или укажите фактический путь. Распаковывайте в каталог с новым именем, доступный из Lima для чтения. В Git результаты отправлять не требуется.</p>
-        <figure class="terminal"><figcaption>macOS · распаковать и найти обе ветки</figcaption><pre tabindex="0"><code>cd ~/code/Robohack
+        <figure class="terminal"><figcaption>macOS · распаковать и найти прогоны</figcaption><pre tabindex="0"><code>cd ~/code/Robohack
 archive="$HOME/Downloads/straightness-REPLACE_WITH_PRINTED_SUFFIX-ARCHIVE_TIMESTAMP.zip"
 incoming="output/t3-training/received-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$incoming"
@@ -609,12 +615,59 @@ limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
       </section>
 
       <section id="results" aria-labelledby="results-title">
-        <h2 id="results-title">Что удалось измерить</h2>
-        <p class="lede">Одна локальная серия показала, что курс можно улучшить уже на исходных весах. Текущий A/B проверяет отдельную гипотезу о влиянии штрафа в обучении.</p>
-        <h3>Сток и сток с удержанием курса</h3>
+        <h2 id="results-title">История и результаты</h2>
+        <p class="lede">Первый этап проверил дообучение на диапазоне скоростей. Во втором мы зафиксировали команду 0,6 м/с и стали отбирать веса ещё и по сносу. Лучший проверенный вариант — <code>v0-ppo-control-200</code>.</p>
+
+        <h3>Первое дообучение на скорость · 27–28 ноября 2026</h3>
+        <p>Начали с опубликованных весов <code>v0-stock-wtw</code> и хотели улучшить ходьбу дообучением PPO. В Isaac Gym оставили исходную функцию награды, в том числе награду за отслеживание скорости. Команды движения вперёд лежали в диапазоне 0,1–0,6 м/с. Два независимых прогона на 100 и 400 итераций стартовали со стока с seed 42 и learning rate 1e−4. Среднее значение RMSE продольной скорости в системе корпуса за последние 100 итераций составило 0,136 м/с у короткого прогона и 0,091 м/с у длинного. <a href="../output/t3-training/robohack-t3-wandb/csv/summary.csv">Сводка кривых W&amp;B и параметров</a></p>
+        <p>В первой ночной серии продолжили с чекпойнта на 400 итерациях. Для <code>standard-1</code> оставили learning rate 1e−4, для <code>gentle-1</code> снизили его до 5e−5, для <code>small-step-1</code> — до 2,5e−5. Отдельный <code>fresh-1</code> стартовал со стока с seed 43 и learning rate 5e−5. В итоговом сравнении MuJoCo проверили два из этих экспортов.</p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="first-training-results">
+          <table class="metrics">
+            <caption id="first-training-results">MuJoCo 28 ноября · 10 эпизодов на вариант при команде 0,6 м/с</caption>
+            <thead><tr><th scope="col">Вариант</th><th scope="col">Успехи</th><th scope="col">Медиана времени до 3 м</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Сток</th><td>10/10</td><td>8,184 с</td></tr>
+              <tr><th scope="row">Экспорт <code>standard-1</code></th><td>9/10</td><td>8,276 с</td></tr>
+              <tr><th scope="row">Экспорт <code>gentle-1</code></th><td>10/10</td><td>9,658 с</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Оба проверенных экспорта показали большее медианное время, чем сток. Ошибка продольной скорости измерялась на тренировочных rollout в Isaac Gym, где ось корпуса поворачивается вместе с роботом. Go1 может точнее выполнять команду по этой оси и при этом отклоняться от линии старта. Проверка в MuJoCo измеряет полный проход на 3 м с другой физикой и Safety Block. Причина ухудшения в этой серии осталась неизвестной. <a href="../output/t3-training/mujoco-finals-2026-11-28.json">Сводка первой проверки в MuJoCo</a></p>
+
+        <h3>Новое дообучение на прямолинейность · 28–29 ноября 2026</h3>
+        <p>Следующий опыт проверял, поможет ли штраф за боковой снос и ошибку курса. Для отбора весов выделили отдельные среды Isaac Gym и запускали валидацию в отдельном процессе с тайм-аутом. Обе ветки стартовали со стока с seed 42, learning rate 5e−5 и командой 0,6 м/с. Менялся только вес штрафа <var>w</var>. <a href="../T3/EXPERIMENT_LOG.md">Журнал гипотез и тестов</a></p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="isaac-night-results">
+          <table class="metrics">
+            <caption id="isaac-night-results">Isaac Gym · отбор на 16 выделенных средах</caption>
+            <thead><tr><th scope="col">Метрика</th><th scope="col">Стартовый сток</th><th scope="col"><code>control</code>, 200 обновлений</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Успехи</th><td>10/16</td><td><strong>16/16</strong></td></tr>
+              <tr><th scope="row">Медиана времени до 3 м</th><td>4,920 с</td><td>5,000 с</td></tr>
+              <tr><th scope="row">Медианный пиковый снос</th><td>1,623 м</td><td><strong>0,402 м</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Ветка <code>straightness</code> с весом 0,5 остановилась после 200 итераций и экспортировала сток. <code>control</code> с весом 0 завершила 400 итераций, а отбор выбрал веса после 200 обновлений. Они получили имя <code>v0-ppo-control-200</code> и стали общим стартом двух осторожных продолжений. В <code>gentle-anchored</code> вес штрафа составлял 0,25 с начала. В <code>gentle-curriculum</code> он рос от 0 до 0,25 за 200 итераций. Оба продолжения использовали seed 43, learning rate 2,5e−5 и коэффициент 0,02 для KL к замороженной стартовой политике. После 400 итераций каждое остановилось по валидации и экспортировало общие стартовые веса. Из четырёх экспортов получились две уникальные политики. <a href="../output/t3-training/straightness-20261128T231629Z-0hrWvA/decision.json">Решение по итогам A/B</a> · <a href="../T3/MODELS.md">Каталог политик</a></p>
+
+        <h3>Проверка переноса в MuJoCo · 29 ноября 2026</h3>
+        <div class="table" tabindex="0" role="region" aria-labelledby="training-results">
+          <table class="metrics">
+            <caption id="training-results">Публичный MuJoCo и Safety Block · 10 эпизодов на политику, 0,6 м/с, коррекция курса по IMU выключена</caption>
+            <thead><tr><th scope="col">Метрика</th><th scope="col"><code>v0-stock-wtw</code></th><th scope="col"><code>v0-ppo-control-200</code></th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Успехи</th><td>10/10</td><td>10/10</td></tr>
+              <tr><th scope="row">Медиана времени до 3 м</th><td>8,485 с</td><td>8,268 с</td></tr>
+              <tr><th scope="row">Медианный пиковый снос</th><td>1,444 м</td><td><strong>0,158 м</strong></td></tr>
+              <tr><th scope="row">Худший пиковый снос</th><td>2,336 м</td><td><strong>0,575 м</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>В этой серии главное улучшение — траектория. Медианный пик сноса уменьшился на 89%, а медианное время — на 0,217 с. Такой результат дала контрольная ветка обычного PPO при фиксированной команде 0,6 м/с. Воспроизводимость на новых seed ещё предстоит проверить. <a href="../output/t3-training/t3-mujoco-night-20261129/summary.json">Сводка и записи 20 эпизодов</a> · <a href="../output/t3-training/model-catalog/README.md">Локальный каталог весов и журналов</a></p>
+
+        <h3>Отдельный опыт · удержание курса по IMU на стоке</h3>
         <div class="table" tabindex="0" role="region" aria-labelledby="heading-results">
           <table class="metrics">
-            <caption id="heading-results">Публичный MuJoCo, отдельные серии по 10 эпизодов, команда 0,6 м/с</caption>
+            <caption id="heading-results">Публичный MuJoCo 28 ноября · 10 эпизодов на настройку при команде 0,6 м/с</caption>
             <thead><tr><th scope="col">Метрика</th><th scope="col">Сток</th><th scope="col">Сток + IMU</th></tr></thead>
             <tbody>
               <tr><th scope="row">Успехи</th><td>10/10</td><td><strong>10/10</strong></td></tr>
@@ -624,12 +677,78 @@ limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
             </tbody>
           </table>
         </div>
-        <p>Числа относятся к локальной серии сравнения от 28 ноября 2026 года. В обеих колонках те же опубликованные веса. Справа добавлена обратная связь по yaw из кватерниона IMU. При первой команде чистого движения вперёд запоминается текущий курс. Затем вычисляется кратчайшая угловая ошибка до него, умножается на <var>K</var>=2,4 с<sup>−1</sup> и ограничивается ±0,3 рад/с. Результат поступает в угловую компоненту команды для сети. Поворот, боковая команда или остановка снимают опорный курс до следующего прямого участка.</p>
+        <p>В обеих колонках использованы веса <code>v0-stock-wtw</code>. Справа добавлена обратная связь по yaw из кватерниона IMU. При первой команде чистого движения вперёд запоминается текущий курс. Затем кратчайшая угловая ошибка до него умножается на <var>K</var>=2,4 с<sup>−1</sup> и ограничивается ±0,3 рад/с. Результат поступает в угловую компоненту команды для сети. Поворот, боковая команда или остановка снимают опорный курс до следующего прямого участка. <a href="../output/t3-training/heading-confirmation-2026-11-28.json">Измерения стока с IMU</a></p>
         <p>По умолчанию <code>T3_HEADING_GAIN=0</code>. Для воспроизведения варианта 2,4 переменная должна присутствовать <em>внутри</em> Participant. Например, создайте отдельный тег образа с <code>ENV T3_HEADING_GAIN=2.4</code> и передайте его как <code>--participant-image</code>. Публичный <code>run_local.py</code> передаёт из внешней оболочки только <code>ODOM_SOURCE</code> и <code>NAV_MODE</code>, поэтому переменная перед командой запуска серии не изменит политику. <a href="../T3/controller.py">Реализация обратной связи</a> · <a href="../T3/test_controller.py">Тесты удержания курса</a> · <a href="../T3/EXPERIMENTS.md">Разбор результатов и приоритетов</a></p>
         <p>В другой стоковой серии из репозитория первый эпизод даёт 3,002 м за 8,284 с зачётного времени или 9,784 с от первого кадра. Средняя скорость вперёд на зачётном участке около 0,362 м/с при команде 0,6 м/с. Это разные величины. <a href="../output/t3-results.json">Отдельная серия стока, 10/10</a></p>
-        <h3>Текущий A/B дообучения</h3>
-        <p>На последнем предоставленном снимке A/B шёл. Дождитесь обеих веток и <code>Both runs exported</code>, затем сравните выбранные чекпойнты со стоком. Медианы 1,216 → 0,383 м и 8,434 → 7,579 с принадлежат IMU-контроллеру на исходных весах. Результат обучения на прямолинейность появится после отбора в Isaac и новой серии в MuJoCo.</p>
-        <div class="callout"><p><strong>При следующем сравнении держите коррекцию по IMU одинаковой.</strong> Сначала сравните A/B с обычным стоком при нулевом усилении. Добавляйте усиление отдельным опытом, меняя одну настройку за раз. Сравнивайте 10/10, медианное и худшее время и снос на одинаковом Simulator. <a href="../T3/EXPERIMENTS.md">Дорожная карта настройки</a></p></div>
+      </section>
+
+      <section id="validation-journal" aria-labelledby="validation-journal-title">
+        <h2 id="validation-journal-title">Журнал проверок</h2>
+        <p class="lede">После выбора <code>v0-ppo-control-200</code> проверили, помогает ли IMU на тех же весах и сохраняется ли прямолинейность при возмущениях. Полный журнал связывает гипотезу, процедуру, результаты и решение. <a href="../T3/EXPERIMENT_LOG.md">Журнал в Markdown</a></p>
+
+        <h3>Усиление IMU на дообученной модели</h3>
+        <p>В трёх проходах с наибольшим сносом без коррекции средняя ошибка курса была около 9–11°. Проверили, уменьшит ли обратная связь по курсу боковой уход. Веса и команда 0,6 м/с одинаковы. Для усиления 0 взяли предыдущие десять эпизодов, для 1,2 и 2,4 записали по десять новых.</p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="imu-gain-results">
+          <table class="metrics">
+            <caption id="imu-gain-results">Номинальные проходы в публичном MuJoCo через ROS</caption>
+            <thead><tr><th scope="col">Усиление IMU</th><th scope="col">Успехи</th><th scope="col">Медиана времени</th><th scope="col">Медианный пиковый снос</th><th scope="col">Худший пиковый снос</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">0</th><td>10/10</td><td>8,268 с</td><td>0,158 м</td><td>0,575 м</td></tr>
+              <tr><th scope="row">1,2</th><td>10/10</td><td>7,621 с</td><td>0,092 м</td><td>0,181 м</td></tr>
+              <tr><th scope="row">2,4</th><td>10/10</td><td>7,892 с</td><td>0,071 м</td><td>0,140 м</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Для прямолинейности выбрали усиление 2,4. Вариант 1,2 был самым быстрым по медиане в этой серии. <a href="../output/t3-training/model-catalog/evaluations/t3-control-imu-sweep-20261129/summary.json">Сводка и трассы трёх настроек</a></p>
+
+        <h3>Трение, стартовая поза и боковые толчки</h3>
+        <p>Сток и дообученная модель прошли по 30 одинаковых сценариев при 0,6 м/с и IMU 2,4. В десяти сценариях меняли трение, в десяти — начальную позу, в десяти — добавляли толчки после прогрева. Локальный стенд использует модель и закон моментов публичного MuJoCo 3.3.7, контроллер T3 и Safety Block. Команды идут по фиксированному расписанию, проверка Safety Block занимает один такт 10 мс. <a href="../T3/stress_cases.json">Манифест сценариев</a></p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="stress-results">
+          <table class="metrics">
+            <caption id="stress-results">Детерминированный локальный стенд · 30 парных сценариев</caption>
+            <thead><tr><th scope="col">Метрика</th><th scope="col">Сток</th><th scope="col"><code>v0-ppo-control-200</code></th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Успехи</th><td>30/30</td><td>30/30</td></tr>
+              <tr><th scope="row">Медиана времени до 3 м</th><td>6,482 с</td><td>7,012 с</td></tr>
+              <tr><th scope="row">P90 пикового сноса</th><td>0,479 м</td><td>0,110 м</td></tr>
+              <tr><th scope="row">Худший пиковый снос</th><td>0,555 м</td><td>0,170 м</td></tr>
+              <tr><th scope="row">Проходы со сносом свыше 0,30 м</th><td>30</td><td>0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Дообученная модель шла прямее во всех 30 парах. Худший сценарий на этом стенде — пол с трением 0,30. Сохраняем его как крайний диагностический случай. <a href="../output/t3-training/model-catalog/evaluations/stress-2026-11-29/summary.json">Сводка 60 эпизодов</a> · <a href="../output/t3-training/model-catalog/evaluations/stress-2026-11-29/worst-friction-030.mp4">Видео худшего парного случая</a></p>
+
+        <h3>Три контрольные пары через ROS</h3>
+        <p>В публичном запуске с локально заданными возмущениями обе модели завершили все три проверки. При трении 0,30 снос стока и нашей модели составил 0,580 и 0,041 м. При толчке −60 Н — 0,326 и 0,074 м. При +60 Н — 0,463 и 0,101 м. Время сравниваем внутри каждого стенда из-за различий в расписании команд. Прямолинейность фиксируем как контрольную метрику и переходим к отслеживанию скорости. <a href="../output/t3-training/model-catalog/evaluations/stress-2026-11-29/ros-spot-check/summary.json">Сводка ROS и шесть трасс</a></p>
+
+        <h3>Постоянные команды скорости</h3>
+        <p>Сток и <code>v0-ppo-control-200</code> прошли все 18 эпизодов в публичном ROS/MuJoCo с Safety Block и IMU 2,4. Скорость измеряли по перемещению вдоль начального курса на интервале 2–4 с после прогрева.</p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="fixed-speed-results">
+          <table class="metrics">
+            <caption id="fixed-speed-results">Медианы трёх эпизодов на комбинацию · сток / наша модель</caption>
+            <thead><tr><th scope="col">Команда</th><th scope="col">Фактическая скорость</th><th scope="col">Время 3 м</th><th scope="col">Пиковый снос</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">0,2 м/с</th><td>0,200 / 0,210 м/с</td><td>15,00 / 14,51 с</td><td>0,718 / 0,568 м</td></tr>
+              <tr><th scope="row">0,4 м/с</th><td>0,311 / 0,271 м/с</td><td>9,74 / 10,27 с</td><td>0,541 / 0,199 м</td></tr>
+              <tr><th scope="row">0,6 м/с</th><td>0,407 / 0,384 м/с</td><td>7,32 / 7,73 с</td><td>0,405 / 0,081 м</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>На 0,4 и 0,6 м/с наша модель шла медленнее стока и держалась ближе к оси старта. Такой же результат по направлению изменений дал детерминированный стенд. При 0,2 м/с обе политики держали скорость близко к цели, а за более длинный проход накапливался снос. <a href="../T3/EXPERIMENT_LOG.md#fixed-speed">Протокол и RMSE</a></p>
+
+        <h3>Разгон, замедление и остановка</h3>
+        <p>Обе модели прошли все шесть эпизодов с профилем <code>0 → 0,2 → 0,6 → 0,2 → 0</code> м/с. Каждую ненулевую команду удерживали 5 с. К концу ступени 0,6 м/с сток держал 0,406 м/с, наша модель 0,374 м/с. На первой ступени 0,2 м/с обе политики кратковременно перебрали скорость. После команды 0 наша модель прошла вперёд ещё 2,09 см и установилась в пределах ±0,05 м/с за 0,70 с. Пиковый снос за весь профиль составил 0,603 м у стока и 0,325 м у нашей модели. Все расчёты сделаны в симуляции. <a href="../T3/EXPERIMENT_LOG.md#speed-profile">Таблица переходов</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-2026-11-29/speed-comparison.png">Графики</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-2026-11-29/summary.json">Исходные трассы и сводка</a></p>
+      </section>
+
+      <section id="next" aria-labelledby="next-title">
+        <h2 id="next-title">Следующие эксперименты</h2>
+        <p class="lede">Первый пилот проверяет, можно ли уменьшить устойчивый недобор скорости на 0,4–0,6 м/с и сохранить прямолинейность.</p>
+        <ol>
+          <li><strong>100 обновлений PPO.</strong> Начать с <code>control@200</code> и подавать команды 0,4–0,6 м/с. Малый learning rate и reference KL ограничивают изменение исходной политики. <a href="../T3/EXPERIMENTS.md#пилот-на-скорость-в-windows">Команды Windows и WSL</a></li>
+          <li><strong>Отбор в MuJoCo.</strong> При команде 0,6 м/с целимся в снижение ошибки хотя бы на 0,03 м/с и 10 из 10 успешных проходов. Сохраняем сравнение сноса и проверяем скорость на 0,2 и 0,4 м/с.</li>
+          <li><strong>Контроль переходов.</strong> Повторяем профиль на новых весах и сравниваем стартовый перебор, тормозной путь и снос. Отдельное обучение переходам имеет смысл рассмотреть по итогу пилота.</li>
+        </ol>
+        <p>Параллельная задача — воспроизвести номинальную серию из чистого клона с фиксированными версиями симулятора и весов. <a href="../T3/EXPERIMENTS.md#следующие-эксперименты">План и критерии</a> · <a href="../T3/EXPERIMENT_LOG.md">Полный журнал гипотез</a></p>
       </section>
 
       <section id="read" aria-labelledby="read-title">
