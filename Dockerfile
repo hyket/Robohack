@@ -33,14 +33,25 @@ COPY T2/t2_checked/safety_block.py T2/t2_checked/collision_guard.py \
     T2/t2_checked/t2_collision_pairs.csv /opt/t2/
 COPY T2/t2_checked/NOTICE-go1-MIT.txt T2/t2_checked/vendor/NOTICE-unitree-BSD.txt /usr/local/share/doc/t2/
 
-FROM participant_base
+FROM participant_base AS t5_dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-scipy python3-opencv \
         ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-slam-toolbox \
         ros-humble-tf2-ros-py \
     && rm -rf /var/lib/apt/lists/*
+
+FROM t5_dependencies AS t5_plugins
+WORKDIR /build
+COPY T5/path_progress_critic ./src/path_progress_critic
+RUN source /opt/ros/humble/setup.bash \
+    && CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --merge-install --executor sequential \
+        --install-base /opt/t5_plugins --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+
+FROM t5_dependencies
+COPY --from=t5_plugins /opt/t5_plugins /opt/t5_plugins
 COPY T4_Robohack_complete/T4_Robohack/core.py T4_Robohack_complete/T4_Robohack/node.py /opt/t4/
-COPY T5/aruco_node.py T5/t5.launch.py T5/nav2_params.yaml T5/slam_params.yaml /opt/t5/
+COPY T5/aruco_node.py T5/cmd_vel_guard.py T5/t5.launch.py T5/nav2_params.yaml \
+    T5/navigate_to_pose.xml T5/slam_params.yaml /opt/t5/
 ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     PYTHONPATH=/opt/t2 \
     PYTHONUNBUFFERED=1 \

@@ -27,6 +27,10 @@
 !T4_Robohack_complete/T4_Robohack/node.py
 !T5/
 !T5/aruco_node.py
+!T5/cmd_vel_guard.py
 !T5/t5.launch.py
 !T5/nav2_params.yaml
+!T5/navigate_to_pose.xml
+!T5/path_progress_critic/
+!T5/path_progress_critic/**
 !T5/slam_params.yaml

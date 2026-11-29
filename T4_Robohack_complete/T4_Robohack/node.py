@@ -93,19 +93,26 @@ class T4(Node):
             if result.accepted:
                 self.rmse = result.rmse
 
+    def estimate_is_fresh(self, now):
+        return (
+            self.estimator.last_stamp is not None
+            and self.last_imu is not None
+            and 0.0 <= now - self.estimator.last_stamp <= 0.25
+            and 0.0 <= now - self.last_imu <= 0.1
+        )
+
     def publish(self):
         now = self.get_clock().now()
         t = now.nanoseconds*1e-9
         if self.last_clock is not None and t < self.last_clock:
             self.reset()
         self.last_clock = t
-        if t <= 0 or self.estimator.reference is None or self.last_imu is None:
+        if t <= 0 or not self.estimate_is_fresh(t):
             return
         if self.last_published is not None and t <= self.last_published:
             return
         self.last_published = t
         rot = self.attitudes.at(self.last_imu)
-        stale = t-self.estimator.last_stamp > .25 or t-self.last_imu > .1
         odom = Odometry()
         odom.header.stamp = now.to_msg()
         odom.header.frame_id, odom.child_frame_id = 'odom', 'trunk'
@@ -113,15 +120,14 @@ class T4(Node):
         q = rot.as_quat()
         o = odom.pose.pose.orientation
         o.x,o.y,o.z,o.w = map(float,q)
-        uncertainty = 1. if stale else max(.0001, self.rmse**2)
+        uncertainty = max(.0001, self.rmse**2)
         for idx,val in zip([0,7,14,21,28,35],[uncertainty,uncertainty,1.,.005,.005,.005]):
             odom.pose.covariance[idx] = val
-        if not stale:
-            v = rot.inv().apply([*self.estimator.velocity,0.])
-            odom.twist.twist.linear.x, odom.twist.twist.linear.y, odom.twist.twist.linear.z = map(float,v)
-            odom.twist.twist.angular.x, odom.twist.twist.angular.y, odom.twist.twist.angular.z = map(float,self.angular)
+        v = rot.inv().apply([*self.estimator.velocity, 0.])
+        odom.twist.twist.linear.x, odom.twist.twist.linear.y, odom.twist.twist.linear.z = map(float, v)
+        odom.twist.twist.angular.x, odom.twist.twist.angular.y, odom.twist.twist.angular.z = map(float, self.angular)
         for idx in [0,7,14,21,28,35]:
-            odom.twist.covariance[idx] = 1. if stale else .05
+            odom.twist.covariance[idx] = .05
         tf = TransformStamped()
         tf.header, tf.child_frame_id = odom.header, odom.child_frame_id
         tf.transform.translation.x = odom.pose.pose.position.x
@@ -132,10 +138,13 @@ class T4(Node):
 
     def status(self):
         msg = String()
+        now = self.get_clock().now().nanoseconds * 1e-9
         msg.data = self.reason
+        if self.estimator.last_stamp is not None and not self.estimate_is_fresh(now):
+            msg.data = 'stale_odometry'
         self.diag.publish(msg)
-        if self.reason not in ('tracking','initialized'):
-            self.get_logger().warning(self.reason)
+        if msg.data not in ('tracking', 'initialized'):
+            self.get_logger().warning(msg.data)
 
 
 def main():

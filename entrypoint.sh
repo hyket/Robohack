@@ -16,6 +16,7 @@ fi
 if [ "${1:-}" = 'T5' ]; then
     shift
     source /opt/ros/humble/setup.bash
+    source /opt/t5_plugins/local_setup.bash
     exec ros2 launch /opt/t5/t5.launch.py "$@"
 fi
 
