@@ -27,6 +27,7 @@ course_tracking_sigma=0.25
 straightness_pre_clip=0
 only_positive_rewards=0
 adaptation_lr=1e-4
+entropy_coef=0.01
 command_curriculum_iters=0
 command_curriculum_min=0.4
 save_interval=100
@@ -83,6 +84,7 @@ Usage: bash T3/train.sh [options]
                       D1: clip the total reward at zero (upstream base) instead of
                       the Ji22 exp-compression; penalties then act at nominal weight
   --adaptation-lr LR  adaptation-module supervised LR (default 1e-4; 0 freezes it)
+  --entropy-coef C    PPO entropy bonus coefficient (default 0.01; lower for fine-tune)
   --command-curriculum-iters N
                       D5: sample commands from [MIN, MAX] for the first N
                       iterations, then the full range (default 0, disabled)
@@ -111,7 +113,7 @@ die() { printf 'T3 training: %s\n' "$*" >&2; exit 1; }
 
 while (($#)); do
     case "$1" in
-        --isaac-gym|--iterations|--envs|--seed|--learning-rate|--target-kl|--straightness-weight|--straightness-ramp|--reference-kl-weight|--reference-kl-max|--course-tracking-weight|--body-tracking-weight|--course-reward-mode|--course-tracking-sigma|--adaptation-lr|--command-curriculum-iters|--command-curriculum-min|--save-interval|--eval-every|--early-stopping-rounds|--eval-envs|--eval-timeout|--checkpoint|--cache|--output)
+        --isaac-gym|--iterations|--envs|--seed|--learning-rate|--target-kl|--straightness-weight|--straightness-ramp|--reference-kl-weight|--reference-kl-max|--course-tracking-weight|--body-tracking-weight|--course-reward-mode|--course-tracking-sigma|--adaptation-lr|--entropy-coef|--command-curriculum-iters|--command-curriculum-min|--save-interval|--eval-every|--early-stopping-rounds|--eval-envs|--eval-timeout|--checkpoint|--cache|--output)
             (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || die "missing value for $1"
             case "$1" in
                 --isaac-gym) isaac_input=$2 ;;
@@ -129,6 +131,7 @@ while (($#)); do
                 --course-reward-mode) course_reward_mode=$2 ;;
                 --course-tracking-sigma) course_tracking_sigma=$2 ;;
                 --adaptation-lr) adaptation_lr=$2 ;;
+                --entropy-coef) entropy_coef=$2 ;;
                 --command-curriculum-iters) command_curriculum_iters=$2 ;;
                 --command-curriculum-min) command_curriculum_min=$2 ;;
                 --save-interval) save_interval=$2 ;;
@@ -219,6 +222,8 @@ python3.8 -c 'import math, sys; s = float(sys.argv[1]); sys.exit(not (math.isfin
     "$course_tracking_sigma" 2>/dev/null || die '--course-tracking-sigma must be a positive finite number'
 python3.8 -c 'import math, sys; lr = float(sys.argv[1]); sys.exit(not (math.isfinite(lr) and lr >= 0))' \
     "$adaptation_lr" 2>/dev/null || die '--adaptation-lr must be a non-negative finite number (0 freezes the module)'
+python3.8 -c 'import math, sys; c = float(sys.argv[1]); sys.exit(not (math.isfinite(c) and c >= 0))' \
+    "$entropy_coef" 2>/dev/null || die '--entropy-coef must be a non-negative finite number'
 python3.8 -c 'import sys; v, lo, hi = map(float, sys.argv[1:]); sys.exit(not (lo <= v <= hi))' \
     "$command_curriculum_min" "$forward_speed_min" "$forward_speed_max" 2>/dev/null || \
     die '--command-curriculum-min must lie inside the forward speed range'
@@ -345,8 +350,8 @@ printf 'Experiment directory: %s\n' "$run_dir"
         "$reference_kl_max" "$course_tracking_weight" "$body_tracking_weight"
     printf 'course_reward_mode=%s\ncourse_tracking_sigma=%s\nstraightness_pre_clip=%s\nonly_positive_rewards=%s\n' \
         "$course_reward_mode" "$course_tracking_sigma" "$straightness_pre_clip" "$only_positive_rewards"
-    printf 'adaptation_lr=%s\ncommand_curriculum_iters=%s\ncommand_curriculum_min=%s\nsave_interval=%s\n' \
-        "$adaptation_lr" "$command_curriculum_iters" "$command_curriculum_min" "$save_interval"
+    printf 'adaptation_lr=%s\nentropy_coef=%s\ncommand_curriculum_iters=%s\ncommand_curriculum_min=%s\nsave_interval=%s\n' \
+        "$adaptation_lr" "$entropy_coef" "$command_curriculum_iters" "$command_curriculum_min" "$save_interval"
     printf 'target_kl=%s\neval_every=%s\nearly_stopping_rounds=%s\neval_envs=%s\neval_timeout_seconds=%s\n' \
         "$target_kl" "$eval_every" "$early_stopping_rounds" "$eval_envs" "$eval_timeout"
 } > "$run_dir/experiment.txt"
@@ -367,6 +372,7 @@ export WTW_COURSE_TRACKING_WEIGHT="$course_tracking_weight" WTW_BODY_TRACKING_WE
 export WTW_COURSE_REWARD_MODE="$course_reward_mode" WTW_COURSE_TRACKING_SIGMA="$course_tracking_sigma"
 export WTW_STRAIGHTNESS_PRE_CLIP="$straightness_pre_clip" WTW_ONLY_POSITIVE_REWARDS="$only_positive_rewards"
 export WTW_ADAPTATION_LR="$adaptation_lr"
+export WTW_ENTROPY_COEF="$entropy_coef"
 export WTW_COMMAND_CURRICULUM_ITERS="$command_curriculum_iters" WTW_COMMAND_CURRICULUM_MIN="$command_curriculum_min"
 export WTW_SAVE_INTERVAL="$save_interval"
 export WTW_FORWARD_SPEED_MIN="$forward_speed_min" WTW_FORWARD_SPEED_MAX="$forward_speed_max"
