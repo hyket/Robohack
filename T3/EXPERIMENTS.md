@@ -119,6 +119,39 @@ T3_WTW_SOURCE=/путь/к/пропатченному/wtw python -m unittest dis
 3. На 0,6 м/с: 10/10 проходов, медиана времени до 9 с, снос не хуже текущей рабочей модели. На 0,1–0,4 м/с: абсолютная ошибка медианной скорости не выше, чем у v0, с учётом разброса контрольных повторов.
 4. Профиль смены команды `0 → 0,2 → 0,6 → 0,2 → 0` без падений; стартовый перебор и остановка не хуже контроля.
 
+## Матрица дизайнов награды (D1–D9)
+
+Пилот v2 деградировал: train RMSE падал, а MuJoCo становился хуже. Причина в форме награды, а не в весах: штраф за скорость вдоль курса вычитался **после** Ji22-клиппинга (`rew_buf.sub_` после `rew_buf_pos·exp(rew_buf_neg/σ_rew_neg)`), поэтому номинальный вес 1 действовал примерно в 20 раз сильнее ограниченных положительных членов и давил походку, пока train RMSE продолжал падать. Плюс `body_tracking=0` убрал боковой бонус, а supervised-адаптация осталась на `1e-4`. Матрица проверяет **другие формы** награды короткими прогонами от `v0`, чтобы отделить вклад формы от вкладов адаптации и шага обучения.
+
+Запуск (`T3/train_matrix_design.sh`, WSL Ubuntu 20.04 / RTX 3060, подготовленный кэш Isaac Gym, чекпойнт `v0-ppo-control-200`):
+
+```bash
+bash T3/train_matrix_design.sh --checkpoint PATH/ac_weights_000200.pt \
+     [--variants D1,D2,...] [--iterations N] [--dry-run]
+```
+
+Каждый вариант: seed **42 и 43**, жёсткий reference-KL гейт **0.05**, изолированная Isaac-оценка каждые **5** итераций, нумерованный чекпойнт **каждую** итерацию (`--save-interval 1`), по умолчанию **12** итераций (диапазон 10–15), команды 0,1–0,6 м/с, LR `5e-5`, `target_kl 0.02`. Каждый прогон — отдельный подкаталог `output/.../<Dn>/seed<S>/` с `experiment.txt` (пишет `train.sh`) и `matrix-experiment.txt` (вариант/seed/описание). `--dry-run` печатает разрешённую команду `train.sh` без обучения.
+
+| Вариант | Форма награды / изоляция | Ключевые флаги |
+| --- | --- | --- |
+| D1 | штраф за курс **до** клиппинга + `only_positive_rewards` (базовый upstream-клип по 0); штрафы входят в `rew_buf_neg` до клипа, а не вычитаются после | `--course-reward-mode pre_clip --only-positive-rewards --course-tracking-weight 1 --body-tracking-weight 0` |
+| D2 | курс как **положительный** бонус `exp(−e²/σ)` вместо штрафа `1−exp(−e²/σ)`; body=0. Бонус не вычитается после клиппинга | `--course-reward-mode bonus --course-tracking-weight 1 --body-tracking-weight 0` |
+| D3 | D2 + прямолинейность как **отрицательный** reward-scale член до Ji22, не post-hoc `sub_` | `--course-reward-mode bonus --straightness-pre-clip --straightness-weight 0.25` |
+| D4 | полный upstream body-tracking (1.0) + курс-бонус 0.3 как **добавка**, не замена | `--course-reward-mode bonus --course-tracking-weight 0.3 --body-tracking-weight 1` |
+| D5 | D2 + curriculum команд: первые 5 итераций 0,4–0,6, затем 0,1–0,6 | `--command-curriculum-iters 5 --command-curriculum-min 0.4` |
+| D6 | D2 + **замороженный** adaptation-модуль (LR 0): изолировать адаптацию от награды; градиенты PPO через модуль сохраняются | `--adaptation-lr 0` |
+| D7 | D2 + мягкий якорь `reference_kl_weight 0.01` **в дополнение** к жёсткому гейту 0.05 — плавнее дрейф | `--reference-kl-weight 0.01` |
+| D8 | D2 + жёстче per-update `target_kl 0.01`, LR `2.5e-5`, адаптация `1e-5` | `--target-kl 0.01 --learning-rate 2.5e-5 --adaptation-lr 1e-5` |
+| D9 | D2 с шире `σ=0.5` (слабее штраф при малых e) + прямолинейность 0.1 post-clip | `--course-tracking-sigma 0.5 --straightness-weight 0.1` |
+
+**D10 (residual-head поверх замороженного actor) пропущен намеренно.** `actor_body` — монолитный `nn.Sequential` MLP без residual-ветки: средний актёр вычисляется как `actor_body(cat(obs, latent))`. Добавление residual-head потребовало бы инвазивных правок `actor_critic.py`, загрузки/экспорта чекпойнтов и TorchScript-путей — против мандата минимальных изменений. Идея ограниченного residual поверх замороженного v0 остаётся в плане диагностики (см. FINDINGS пилота v2), но не в этой матрице.
+
+Реализация в патче: `t3_forward_env.py` регистрирует курс/прямолинейность как настоящие reward-scale члены **после** базовой подготовки (`_register_reward_scale`), поэтому они проходят через `rew_buf_pos/rew_buf_neg` до клиппинга; знак несёт масштаб, сырой член положителен (без двойного отрицания). `legged_robot.py`/`train.py` переключают `only_positive_rewards` ↔ Ji22 по `WTW_ONLY_POSITIVE_REWARDS`. Curriculum команд реализован хуком `set_command_warmup` в `_resample_commands` (upstream не поддерживает `WTW_COMMAND_MIN/MAX`, поэтому добавлен хук). Заморозка адаптации: при `WTW_ADAPTATION_LR=0` supervised-шаг оптимизатора пропускается.
+
+Юнит-тесты (CPU, без Isaac Gym) покрывают все формы: `MatrixRewardModes` (bonus/pre_clip/post_clip/off, регистрация масштабов, D1-клип по 0, pre-clip до Ji22), `CourseBonusShape` (bonus+penalty=1, шире σ площе), `CommandCurriculum` (D5), `FrozenAdaptation` (D6), `SoftReferenceAnchor` (D7, гейт per-update). Команда — в шапке `T3/test_pilot_v2.py`.
+
+Отбор — парный MuJoCo/ROS против v0 на 0,1/0,2/0,4/0,6 м/с: требуется улучшение ошибки на 0,6 м/с **и** сохранение сноса на фиксированной команде и при смене скорости (критерии пилота v2 выше). Кандидаты с KL-стопом экспортируют последний допустимый чекпойнт; отбирать по каждой итерации, а не только по финалу.
+
 ## Что переслать с Windows
 
 Передай архив полного прогона с весами, журналами и конфигурацией. Для A/B передай общий каталог со всеми ветками и решением очереди. Команды архивации и оценки через Docker собраны в инструкции по обучению. [Перенос и пакетная проверка](TRAINING.md#перенос-и-пакетная-проверка)

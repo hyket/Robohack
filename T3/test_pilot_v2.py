@@ -127,16 +127,18 @@ class ReferenceKlGate(unittest.TestCase):
         self.assertFalse(kl_guard.reference_kl_exceeded(float('nan'), 0.0))
 
 
-def _make_ppo(reference_kl_max=0.0, target_kl=0.0, lr=1e-3, seed=0):
+def _make_ppo(reference_kl_max=0.0, target_kl=0.0, lr=1e-3, seed=0,
+              adaptation_lr=1e-3, reference_kl_weight=0.0):
     from go1_gym_learn.ppo_cse.actor_critic import ActorCritic, AC_Args
-    from go1_gym_learn.ppo_cse.ppo import PPO
+    from go1_gym_learn.ppo_cse.ppo import PPO, PPO_Args
     torch.manual_seed(seed)
     AC_Args.actor_hidden_dims = [16]
     AC_Args.critic_hidden_dims = [16]
     AC_Args.adaptation_module_branch_hidden_dims = [8]
+    PPO_Args.adaptation_module_learning_rate = adaptation_lr
     os.environ['WTW_TARGET_KL'] = str(target_kl)
     os.environ['WTW_REFERENCE_KL_MAX'] = str(reference_kl_max)
-    os.environ['WTW_REFERENCE_KL_WEIGHT'] = '0'
+    os.environ['WTW_REFERENCE_KL_WEIGHT'] = str(reference_kl_weight)
     ac = ActorCritic(4, 3, 12, 2)
     ppo = PPO(ac, device='cpu')
     for group in ppo.optimizer.param_groups:
@@ -382,9 +384,35 @@ def _load_forward_env_class():
 
     class _StubLeggedRobot:
         def compute_reward(self):
-            # Upstream zeroes the buffer and runs the registered reward terms;
-            # the stub has none, the T3 course term is added by the subclass.
+            # Mirror LeggedRobot.compute_reward: zero the buffers, run every
+            # registered reward-scale term (scale already includes dt), then
+            # clip. The subclass registers course/straightness terms here.
             self.rew_buf[:] = 0.
+            self.rew_buf_pos[:] = 0.
+            self.rew_buf_neg[:] = 0.
+            for name in getattr(self, 'reward_names', []):
+                idx = self.reward_names.index(name)
+                rew = self.reward_functions[idx]() * self.reward_scales[name]
+                self.rew_buf += rew
+                if torch.sum(rew) >= 0:
+                    self.rew_buf_pos += rew
+                else:
+                    self.rew_buf_neg += rew
+                self.episode_sums[name] += rew
+                self.command_sums[name] += rew
+            cfg = getattr(self, 'cfg', None)
+            rewards_cfg = getattr(cfg, 'rewards', None) if cfg is not None else None
+            if rewards_cfg is not None and getattr(rewards_cfg, 'only_positive_rewards', False):
+                self.rew_buf[:] = torch.clip(self.rew_buf[:], min=0.)
+            elif rewards_cfg is not None and getattr(rewards_cfg, 'only_positive_rewards_ji22_style', False):
+                self.rew_buf[:] = self.rew_buf_pos[:] * torch.exp(
+                    self.rew_buf_neg[:] / rewards_cfg.sigma_rew_neg)
+            self.episode_sums['total'] += self.rew_buf
+
+        def _prepare_reward_function(self):
+            # Upstream registers the base reward_scales; the stub has none.
+            # The subclass must call this first, then register its own terms.
+            return None
 
         def step(self, actions):
             # Mimic LeggedRobot.step: commands are resampled BEFORE the reward
@@ -415,10 +443,16 @@ class PreStepCommandReward(unittest.TestCase):
         env.next_commands = torch.tensor([[next_command], [next_command]])
         env.course_forward_velocity = torch.tensor([velocity, velocity])
         env.rew_buf = torch.zeros(2)
+        env.rew_buf_pos = torch.zeros(2)
+        env.rew_buf_neg = torch.zeros(2)
         env.episode_sums = {'total': torch.zeros(2)}
         env.course_tracking_weight = 1.0
         env.course_step_weight = 1.0
+        env.course_reward_mode = 'post_clip'
+        env.course_tracking_sigma = SIGMA
         env.straightness_step_weight = 0.0
+        env.straightness_pre_clip = False
+        env.command_warmup_active = False
         env._step_forward_command = None
         # Fields T3ForwardEnv.step reads for the rollout ledger / target pacing.
         env.target_substep = 0
@@ -473,6 +507,442 @@ class PreStepCommandReward(unittest.TestCase):
         env.compute_reward()  # direct call without step(): fall back to self.commands
         expected = course_reward.course_tracking_penalty(torch.tensor([-0.1]), SIGMA)[0]
         self.assertAlmostEqual(float(env.rew_buf[0]), -float(expected), places=6)
+
+
+class CourseBonusShape(unittest.TestCase):
+    """D2/D4/D6/D9: positive exp(-e^2/sigma) bonus on course-frame speed."""
+
+    def test_bonus_plus_penalty_equals_one(self):
+        errors = torch.tensor([-0.6, -0.1, 0.0, 0.05, 0.2, 0.5, 2.0])
+        bonus = course_reward.course_tracking_bonus(errors, SIGMA)
+        penalty = course_reward.course_tracking_penalty(errors, SIGMA)
+        self.assertTrue(torch.allclose(bonus + penalty, torch.ones_like(bonus), atol=1e-6))
+
+    def test_max_at_zero_error_bounded(self):
+        errors = torch.linspace(-2.0, 2.0, 81)
+        bonus = course_reward.course_tracking_bonus(errors, SIGMA)
+        self.assertEqual(int(bonus.argmax()), 40)
+        self.assertAlmostEqual(float(bonus[40]), 1.0, places=7)
+        self.assertTrue(bool((bonus > 0.0).all()))
+        self.assertTrue(bool((bonus <= 1.0).all()))
+
+    def test_monotone_decreasing_in_abs_error(self):
+        errors = torch.linspace(0.0, 2.0, 41)
+        bonus = course_reward.course_tracking_bonus(errors, SIGMA)
+        self.assertTrue(bool((bonus[1:] < bonus[:-1]).all()))
+
+    def test_sign_symmetry_and_default_sigma(self):
+        errors = torch.tensor([0.1, 0.3, 0.6])
+        self.assertTrue(torch.allclose(course_reward.course_tracking_bonus(errors, SIGMA),
+                                       course_reward.course_tracking_bonus(-errors, SIGMA)))
+        self.assertTrue(torch.allclose(course_reward.course_tracking_bonus(errors),
+                                       course_reward.course_tracking_bonus(errors, SIGMA)))
+
+    def test_wider_sigma_is_flatter_near_zero(self):
+        # D9: sigma=0.5 weakens the gradient at small errors vs sigma=0.25.
+        small = torch.tensor([0.1])
+        narrow = course_reward.course_tracking_bonus(small, 0.25)
+        wide = course_reward.course_tracking_bonus(small, 0.5)
+        self.assertGreater(float(wide[0]), float(narrow[0]))
+
+
+class MatrixRewardModes(unittest.TestCase):
+    """D1/D2/D3 reward placement in T3ForwardEnv: registered reward-scale terms
+    flow through rew_buf_pos/neg BEFORE clipping; post_clip stays pilot v2."""
+
+    def _make_env(self, cls, mode, velocity=0.3, command=0.4, weight=1.0,
+                  straightness_weight=0.0, straightness_pre_clip=False,
+                  dt=1.0, clip='none'):
+        env = cls.__new__(cls)
+        env.commands = torch.tensor([[command], [command]])
+        env.next_commands = torch.tensor([[command], [command]])
+        env.course_forward_velocity = torch.tensor([velocity, velocity])
+        env.rew_buf = torch.zeros(2)
+        env.rew_buf_pos = torch.zeros(2)
+        env.rew_buf_neg = torch.zeros(2)
+        env.episode_sums = {'total': torch.zeros(2)}
+        env.course_tracking_weight = weight
+        env.course_step_weight = weight * dt
+        env.course_reward_mode = mode
+        env.course_tracking_sigma = SIGMA
+        env.straightness_weight = straightness_weight
+        env.straightness_step_weight = straightness_weight * dt
+        env.straightness_pre_clip = straightness_pre_clip
+        env.command_warmup_active = False
+        env._step_forward_command = None
+        env.target_substep = 0
+        env.target_ticks = 2
+        env.extras = {}
+        env.env_command_bins = torch.zeros(2)
+        env.time_out_buf = torch.zeros(2, dtype=torch.bool)
+        env.num_train_envs = 2
+        env.base_lin_vel = torch.zeros(2, 3)
+        env.base_lin_vel[:, 0] = velocity
+        env.lateral_offset = torch.zeros(2)
+        env.heading_error = torch.zeros(2)
+        env.base_pos = torch.zeros(2, 3)
+        env.base_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]])
+        env.forward_vec = torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        env.course_origin_xy = torch.zeros(2, 2)
+        env.course_forward_xy = torch.tensor([[1.0, 0.0], [1.0, 0.0]])
+        env.root_states = torch.zeros(2, 13)
+        env.root_states[:, 7] = velocity
+        env.projected_gravity = torch.tensor([[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]])
+        env.validation_active = False
+        # Register the design-matrix terms exactly as _prepare_reward_function
+        # does, so compute_reward exercises the real reward-scale loop.
+        env.dt = dt
+        env.num_envs = 2
+        env.device = 'cpu'
+        env.reward_scales = {}
+        env.reward_names = []
+        env.reward_functions = []
+        env.command_sums = {}
+        env.episode_sums_eval = {}
+        env._prepare_reward_function()
+        env.cfg = type('Cfg', (), {})()
+        env.cfg.rewards = type('Rewards', (), {})()
+        env.cfg.rewards.only_positive_rewards = (clip == 'positive')
+        env.cfg.rewards.only_positive_rewards_ji22_style = (clip == 'ji22')
+        env.cfg.rewards.sigma_rew_neg = 0.02
+        return env
+
+    def test_bonus_mode_adds_positive_term(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, 'bonus', velocity=0.4, command=0.4)
+        env.compute_reward()
+        # Zero error -> full bonus; positive, never subtracted post-hoc.
+        self.assertAlmostEqual(float(env.rew_buf[0]), 1.0, places=6)
+        env2 = self._make_env(cls, 'bonus', velocity=0.2, command=0.4)
+        env2.compute_reward()
+        expected = course_reward.course_tracking_bonus(torch.tensor([-0.2]), SIGMA)[0]
+        self.assertAlmostEqual(float(env2.rew_buf[0]), float(expected), places=6)
+        self.assertGreater(float(env2.rew_buf[0]), 0.0)
+
+    def test_pre_clip_mode_penalty_shape_is_positive_magnitude(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, 'pre_clip', velocity=0.2, command=0.4)
+        # The registered scale is negative; the raw term is the POSITIVE
+        # penalty magnitude 1-exp so the product is a penalty (no double neg).
+        raw = env._reward_course_tracking()
+        expected = course_reward.course_tracking_penalty(torch.tensor([-0.2]), SIGMA)
+        self.assertTrue(torch.allclose(raw, expected.expand(2), atol=1e-6))
+        self.assertTrue(bool((raw >= 0.0).all()))
+        self.assertLess(env.reward_scales['course_tracking'], 0.0)
+
+    def test_post_clip_mode_matches_pilot_v2(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, 'post_clip', velocity=0.2, command=0.4)
+        env.compute_reward()
+        expected = course_reward.course_tracking_penalty(torch.tensor([-0.2]), SIGMA)[0]
+        self.assertAlmostEqual(float(env.rew_buf[0]), -float(expected), places=6)
+
+    def test_off_mode_no_course_term(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, 'off', velocity=0.2, command=0.4)
+        env.compute_reward()
+        self.assertAlmostEqual(float(env.rew_buf[0]), 0.0, places=7)
+
+    def test_unknown_mode_rejected(self):
+        cls = _load_forward_env_class()
+        env = cls.__new__(cls)
+        # __init__ validates the mode before touching the simulator, so a bad
+        # mode raises without any Isaac Gym setup.
+        with self.assertRaises(ValueError):
+            env.__init__(course_reward_mode='bogus')
+        with self.assertRaises(ValueError):
+            env.__init__(course_tracking_sigma=0.0)
+        with self.assertRaises(ValueError):
+            env.__init__(command_curriculum_iters=5)
+
+    def test_reward_registration_scales_and_ledgers(self):
+        cls = _load_forward_env_class()
+        env = cls.__new__(cls)
+        env.dt = 0.02
+        env.num_envs = 2
+        env.device = 'cpu'
+        env.course_tracking_weight = 1.0
+        env.course_reward_mode = 'bonus'
+        env.course_tracking_sigma = SIGMA
+        env.straightness_weight = 0.25
+        env.straightness_pre_clip = True
+        env.reward_scales = {}
+        env.reward_names = []
+        env.reward_functions = []
+        env.episode_sums = {}
+        env.episode_sums_eval = {}
+        env.command_sums = {}
+        # Stub the base preparation: the subclass must call it first, then
+        # register its own terms with dt applied exactly once.
+        called = []
+        env_super = cls.__mro__[1]
+        original = env_super._prepare_reward_function
+        env_super._prepare_reward_function = lambda self: called.append(True)
+        try:
+            env._prepare_reward_function()
+        finally:
+            env_super._prepare_reward_function = original
+        self.assertEqual(called, [True])
+        self.assertAlmostEqual(env.reward_scales['course_tracking'], 1.0 * 0.02, places=9)
+        self.assertAlmostEqual(env.reward_scales['straightness'], -0.25 * 0.02, places=9)
+        self.assertIn('course_tracking', env.reward_names)
+        self.assertIn('straightness', env.reward_names)
+        for ledger in (env.episode_sums, env.command_sums):
+            self.assertIn('course_tracking', ledger)
+            self.assertIn('straightness', ledger)
+        self.assertTrue(bool((env.episode_sums_eval['course_tracking'] == -1.0).all()))
+
+    def test_pre_clip_registration_is_negative(self):
+        cls = _load_forward_env_class()
+        env = cls.__new__(cls)
+        env.dt = 0.02
+        env.num_envs = 2
+        env.device = 'cpu'
+        env.course_tracking_weight = 1.0
+        env.course_reward_mode = 'pre_clip'
+        env.course_tracking_sigma = SIGMA
+        env.straightness_weight = 0.0
+        env.straightness_pre_clip = False
+        env.reward_scales = {}
+        env.reward_names = []
+        env.reward_functions = []
+        env.episode_sums = {}
+        env.episode_sums_eval = {}
+        env.command_sums = {}
+        env_super = cls.__mro__[1]
+        original = env_super._prepare_reward_function
+        env_super._prepare_reward_function = lambda self: None
+        try:
+            env._prepare_reward_function()
+        finally:
+            env_super._prepare_reward_function = original
+        self.assertAlmostEqual(env.reward_scales['course_tracking'], -1.0 * 0.02, places=9)
+        self.assertNotIn('straightness', env.reward_scales)
+
+    def test_straightness_pre_clip_skips_post_hoc_subtraction(self):
+        cls = _load_forward_env_class()
+        # compute_reward recomputes lateral_offset from base_pos displacement,
+        # so drive the geometry: 0.36 m off the +x course -> lateral_sq=0.36,
+        # cost = 1 - 0.5*(1/1.36 + 1) ≈ 0.1324.
+        env = self._make_env(cls, 'off', straightness_weight=0.25, straightness_pre_clip=True)
+        env.base_pos[:, 1] = 0.36
+        env.compute_reward()
+        # Pre-clip straightness is a registered reward term (stub loop runs it
+        # only if registered); with mode 'off' and pre_clip=True the term IS
+        # registered, so it lands in rew_buf via the loop, NOT post-hoc.
+        expected = -0.25 * (1 - 0.5 * (1 / 1.36 + 1.0))
+        self.assertAlmostEqual(float(env.rew_buf[0]), expected, places=5)
+        env2 = self._make_env(cls, 'off', straightness_weight=0.25, straightness_pre_clip=False)
+        env2.base_pos[:, 1] = 0.36
+        env2.compute_reward()
+        # Post-hoc path subtracts the same cost after the (empty) base loop.
+        self.assertAlmostEqual(float(env2.rew_buf[0]), expected, places=5)
+        self.assertLess(float(env2.rew_buf[0]), 0.0)
+
+    def test_pre_clip_penalty_lands_before_ji22_clipping(self):
+        cls = _load_forward_env_class()
+        # D1: with ji22 clipping the penalty enters rew_buf_neg and is scaled
+        # by exp(neg/sigma_rew_neg) — NOT subtracted raw after the clip.
+        env = self._make_env(cls, 'pre_clip', velocity=0.2, command=0.4, clip='ji22')
+        env.compute_reward()
+        penalty = float(course_reward.course_tracking_penalty(torch.tensor([-0.2]), SIGMA)[0])
+        # No positive terms registered: shaped reward = 0 * exp(-penalty/0.02) = 0.
+        self.assertAlmostEqual(float(env.rew_buf[0]), 0.0, places=6)
+        self.assertAlmostEqual(float(env.rew_buf_neg[0]), -penalty, places=6)
+        # Add a positive base-like term and confirm the penalty compresses it
+        # multiplicatively (the D1 fix), not subtractively.
+        env2 = self._make_env(cls, 'pre_clip', velocity=0.2, command=0.4, clip='ji22')
+        env2.reward_scales['walking'] = 1.0
+        env2.reward_names.append('walking')
+        env2.reward_functions.append(lambda: torch.ones(2))
+        env2.episode_sums['walking'] = torch.zeros(2)
+        env2.command_sums['walking'] = torch.zeros(2)
+        env2.compute_reward()
+        self.assertAlmostEqual(float(env2.rew_buf[0]), 1.0 * math.exp(-penalty / 0.02), places=6)
+
+    def test_d1_only_positive_clip_at_zero(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, 'pre_clip', velocity=0.2, command=0.4, clip='positive')
+        env.compute_reward()
+        # only_positive_rewards=True: total clipped at zero, no exp compression.
+        self.assertAlmostEqual(float(env.rew_buf[0]), 0.0, places=7)
+
+
+class CommandCurriculum(unittest.TestCase):
+    """D5: warmup band [min, max] for the first N iterations, then full range."""
+
+    def _make_env(self, cls, low=0.1, high=0.6, warmup_min=0.4, num_train=2, num_eval=1):
+        env = cls.__new__(cls)
+        env.cfg = type('Cfg', (), {})()
+        env.cfg.commands = type('Commands', (), {})()
+        env.cfg.commands.lin_vel_x = [low, high]
+        env.command_curriculum_min = warmup_min
+        env.command_warmup_active = False
+        env.num_train_envs = num_train
+        env.num_eval_envs = num_eval
+        env.device = 'cpu'
+        env.trot_command = torch.zeros(15)
+        env.commands = torch.zeros(num_train + num_eval, 15)
+        env.command_sums = {'x': torch.zeros(num_train + num_eval)}
+        return env
+
+    def test_warmup_samples_fast_band(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls)
+        env.set_command_warmup(True)
+        self.assertTrue(env.command_warmup_active)
+        torch.manual_seed(0)
+        env._resample_commands(torch.arange(3))
+        train = env.commands[:2, 0]
+        self.assertTrue(bool((train >= 0.4 - 1e-6).all()))
+        self.assertTrue(bool((train <= 0.6 + 1e-6).all()))
+        # Eval lanes keep the validation command regardless of warmup.
+        self.assertAlmostEqual(float(env.commands[2, 0]), cls.VALIDATION_SPEED_MPS, places=6)
+
+    def test_warmup_off_samples_full_band(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls)
+        env.set_command_warmup(False)
+        self.assertFalse(env.command_warmup_active)
+        torch.manual_seed(0)
+        env._resample_commands(torch.arange(3))
+        train = env.commands[:2, 0]
+        self.assertTrue(bool((train >= 0.1 - 1e-6).all()))
+        self.assertTrue(bool((train <= 0.6 + 1e-6).all()))
+
+    def test_set_command_warmup_requires_min(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls, warmup_min=None)
+        env.set_command_warmup(True)
+        self.assertFalse(env.command_warmup_active)
+
+    def test_empty_env_ids_noop(self):
+        cls = _load_forward_env_class()
+        env = self._make_env(cls)
+        env.set_command_warmup(True)
+        before = env.commands.clone()
+        env._resample_commands(torch.zeros(0, dtype=torch.long))
+        self.assertTrue(torch.equal(env.commands, before))
+
+
+class FrozenAdaptation(unittest.TestCase):
+    """D6/D8: WTW_ADAPTATION_LR=0 skips the supervised adaptation step entirely."""
+
+    def tearDown(self):
+        from go1_gym_learn.ppo_cse.ppo import PPO_Args
+        PPO_Args.adaptation_module_learning_rate = 1e-3
+        for key in ('WTW_TARGET_KL', 'WTW_REFERENCE_KL_MAX', 'WTW_REFERENCE_KL_WEIGHT'):
+            os.environ.pop(key, None)
+
+    def test_zero_lr_skips_adaptation_optimizer(self):
+        ppo = _make_ppo(adaptation_lr=0.0, lr=1e-3)
+        before = [p.clone() for p in ppo.actor_critic.adaptation_module.parameters()]
+        stepped = []
+        ppo.adaptation_module_optimizer.step = lambda *a, **k: stepped.append(True)
+        _fill_rollout(ppo)
+        ppo.update()
+        self.assertEqual(stepped, [])
+        after = list(ppo.actor_critic.adaptation_module.parameters())
+        # PPO gradients still flow through the module, so weights MAY move via
+        # the policy optimizer; the supervised pathway must not have stepped.
+        self.assertTrue(all(torch.isfinite(p).all() for p in after))
+
+    def test_positive_lr_steps_adaptation_optimizer(self):
+        ppo = _make_ppo(adaptation_lr=1e-3, lr=1e-3)
+        stepped = []
+        original = ppo.adaptation_module_optimizer.step
+        def counting_step(*a, **k):
+            stepped.append(True)
+            return original(*a, **k)
+        ppo.adaptation_module_optimizer.step = counting_step
+        _fill_rollout(ppo)
+        ppo.update()
+        self.assertGreater(len(stepped), 0)
+
+    def test_frozen_module_still_produces_latents(self):
+        ppo = _make_ppo(adaptation_lr=0.0)
+        hist = torch.randn(4, 12)
+        latent = ppo.actor_critic.get_student_latent(hist)
+        self.assertEqual(tuple(latent.shape), (4, 3))
+        self.assertTrue(bool(torch.isfinite(latent).all()))
+
+
+class SoftReferenceAnchor(unittest.TestCase):
+    """D7: reference_kl_weight adds a soft loss term ON TOP of the hard gate."""
+
+    def tearDown(self):
+        for key in ('WTW_TARGET_KL', 'WTW_REFERENCE_KL_MAX', 'WTW_REFERENCE_KL_WEIGHT'):
+            os.environ.pop(key, None)
+
+    def test_weight_creates_reference_snapshot(self):
+        ppo = _make_ppo(reference_kl_max=0.0, reference_kl_weight=0.01)
+        self.assertIsNotNone(ppo.reference_policy)
+        self.assertEqual(ppo.reference_kl_weight, 0.01)
+        self.assertEqual(ppo.reference_kl_max, 0.0)
+
+    def test_weight_and_gate_coexist(self):
+        ppo = _make_ppo(reference_kl_max=0.05, reference_kl_weight=0.01, lr=0.05)
+        _fill_rollout(ppo)
+        ppo.update()
+        self.assertIsNotNone(ppo.last_reference_kl)
+        self.assertGreaterEqual(ppo.last_reference_kl, 0.0)
+        # The gate is per-update (reference_kl_sum resets each update), so a
+        # single large-LR update can trip it even though the weight is soft.
+        self.assertIn('ppo_reference_kl_stop', ppo.last_update_metrics)
+
+    def test_gate_is_per_update_not_accumulated(self):
+        # reference_kl_sum is a local reset to 0 at the start of EVERY update()
+        # (ppo.py), so the reported KL measures drift from the frozen anchor
+        # within that update only — it never carries a running total across
+        # updates. Freeze both optimizers (lr=0, adaptation_lr=0) and drive the
+        # policy mean by hand; then the reported KL equals the analytic KL to
+        # the anchor averaged over the SAME minibatches the update visits.
+        from go1_gym_learn.ppo_cse.ppo import gaussian_kl_mean, PPO_Args
+        ppo = _make_ppo(reference_kl_max=1e9, reference_kl_weight=0.0, lr=0.0,
+                        adaptation_lr=0.0)
+
+        def report_kl():
+            _fill_rollout(ppo, seed=7)
+            ppo.update()
+            return ppo.last_reference_kl
+
+        def analytic_kl():
+            # Reproduce the update's minibatch traversal exactly; with frozen
+            # weights the current distribution is identical on every pass.
+            total, count = 0.0, 0
+            gen = ppo.storage.mini_batch_generator(PPO_Args.num_mini_batches,
+                                                   PPO_Args.num_learning_epochs)
+            for batch in gen:
+                obs_history_batch = batch[3]
+                with torch.no_grad():
+                    ppo.actor_critic.update_distribution(obs_history_batch)
+                    ppo.reference_policy.update_distribution(obs_history_batch)
+                    total += gaussian_kl_mean(ppo.reference_policy.action_mean,
+                                              ppo.reference_policy.action_std,
+                                              ppo.actor_critic.action_mean,
+                                              ppo.actor_critic.action_std).item()
+                count += 1
+            return total / max(1, count)
+
+        # Baseline: policy == anchor -> KL ~ 0.
+        kl0 = report_kl()
+        self.assertLess(kl0, 1e-4)
+        # Shift the policy mean away from the frozen anchor.
+        with torch.no_grad():
+            for p in ppo.actor_critic.actor_body.parameters():
+                p.add_(0.05)
+        kl1 = report_kl()
+        self.assertGreater(kl1, kl0)
+        self.assertAlmostEqual(kl1, analytic_kl(), delta=0.05 * max(kl1, 1e-6))
+        # Shift by the SAME amount again: distance to the anchor doubles, so a
+        # per-update gate reports ~4x the KL (mean-shift term is quadratic).
+        # An accumulated gate would instead report ~2x (kl1 + increment).
+        with torch.no_grad():
+            for p in ppo.actor_critic.actor_body.parameters():
+                p.add_(0.05)
+        kl2 = report_kl()
+        self.assertGreater(kl2, 3.0 * kl1)
+        self.assertAlmostEqual(kl2, analytic_kl(), delta=0.05 * max(kl2, 1e-6))
 
 
 if __name__ == '__main__':

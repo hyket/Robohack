@@ -36,10 +36,10 @@ index f62ed78..3a1938b 100755
              self.env_origins[env_ids, 1] = spacing * yy.flatten()[:len(env_ids)]
 diff --git a/go1_gym/envs/go1/t3_course_reward.py b/go1_gym/envs/go1/t3_course_reward.py
 new file mode 100644
-index 0000000..33d95ae
+index 0000000..00a6347
 --- /dev/null
 +++ b/go1_gym/envs/go1/t3_course_reward.py
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,37 @@
 +"""Pure reward math for the T3 pilot v2 course-tracking term.
 +
 +Deliberately free of isaacgym imports so it can be unit-tested on CPU
@@ -64,12 +64,25 @@ index 0000000..33d95ae
 +    down to 0.96/0.85/0.64 at 0.1/0.2/0.3 m/s.
 +    """
 +    return 1.0 - torch.exp(-torch.square(error_mps) / sigma)
++
++
++def course_tracking_bonus(error_mps, sigma=0.25):
++    """Per-step bonus in (0, 1] for tracking error along the initial course.
++
++    Design-matrix variant (D2/D4/D6/D9): the upstream exp(-e^2/sigma) shape
++    restored on COURSE-frame speed instead of the body x-axis. As a positive
++    reward term it is never subtracted after the Ji22 exp-clipping, so the
++    reward keeps a positive walking incentive while still preferring the
++    commanded speed. Complementary to ``course_tracking_penalty``:
++    bonus + penalty == 1 for the same error and sigma.
++    """
++    return torch.exp(-torch.square(error_mps) / sigma)
 diff --git a/go1_gym/envs/go1/t3_forward_env.py b/go1_gym/envs/go1/t3_forward_env.py
 new file mode 100644
-index 0000000..d4e2223
+index 0000000..122009e
 --- /dev/null
 +++ b/go1_gym/envs/go1/t3_forward_env.py
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,280 @@
 +from math import radians, sin
 +
 +import isaacgym
@@ -78,7 +91,7 @@ index 0000000..d4e2223
 +import torch
 +
 +from go1_gym.envs.base.legged_robot import LeggedRobot
-+from go1_gym.envs.go1.t3_course_reward import course_tracking_penalty
++from go1_gym.envs.go1.t3_course_reward import course_tracking_bonus, course_tracking_penalty
 +from go1_gym.envs.go1.velocity_tracking import VelocityTrackingEasyEnv
 +
 +
@@ -98,10 +111,41 @@ index 0000000..d4e2223
 +    VALIDATION_HORIZON_S = 12.0
 +    VALIDATION_DISTANCE_M = 3.0
 +    VALIDATION_FALL_S = 0.5
++    # Design-matrix course term placements (WTW_COURSE_REWARD_MODE):
++    #   post_clip  - pilot v2: subtract 1-exp(-e^2/sigma) from rew_buf AFTER the
++    #                Ji22 exp-clipping (kept for reproducibility; the review
++    #                showed this penalty lands ~20x stronger than its nominal
++    #                weight because it sits outside sigma_rew_neg scaling).
++    #   pre_clip   - D1: negative reward-scale term, enters rew_buf_neg BEFORE
++    #                clipping; with only_positive_rewards=True (upstream base)
++    #                the total is clipped at zero instead of exp-compressed.
++    #   bonus      - D2/D4/D6/D9: positive reward-scale term exp(-e^2/sigma)
++    #                on course-frame speed; never subtracted post-clipping.
++    #   off        - no course term (weight 0 has the same effect).
++    COURSE_REWARD_MODES = ("post_clip", "pre_clip", "bonus", "off")
 +
-+    def __init__(self, *args, straightness_weight=0.0, course_tracking_weight=0.0, **kwargs):
++    def __init__(self, *args, straightness_weight=0.0, course_tracking_weight=0.0,
++                 course_reward_mode="post_clip", course_tracking_sigma=None,
++                 straightness_pre_clip=False, command_curriculum_iters=0,
++                 command_curriculum_min=None, **kwargs):
 +        self.straightness_weight = straightness_weight
 +        self.course_tracking_weight = course_tracking_weight
++        if course_reward_mode not in self.COURSE_REWARD_MODES:
++            raise ValueError(f"Unknown course reward mode {course_reward_mode!r}; "
++                             f"expected one of {self.COURSE_REWARD_MODES}")
++        self.course_reward_mode = course_reward_mode
++        self.course_tracking_sigma = (self.COURSE_TRACKING_SIGMA if course_tracking_sigma is None
++                                      else course_tracking_sigma)
++        if not (self.course_tracking_sigma > 0):
++            raise ValueError("course_tracking_sigma must be positive")
++        self.straightness_pre_clip = straightness_pre_clip
++        if command_curriculum_iters < 0:
++            raise ValueError("command_curriculum_iters must be non-negative")
++        self.command_curriculum_iters = command_curriculum_iters
++        self.command_curriculum_min = command_curriculum_min
++        if command_curriculum_iters and command_curriculum_min is None:
++            raise ValueError("command curriculum requires a warmup minimum speed")
++        self.command_warmup_active = False
 +        self.validation_active = False
 +        # Forward command captured BEFORE LeggedRobot.step resamples commands.
 +        self._step_forward_command = None
@@ -124,6 +168,11 @@ index 0000000..d4e2223
 +        if len(env_ids) == 0:
 +            return
 +        low, high = self.cfg.commands.lin_vel_x
++        if self.command_warmup_active and self.command_curriculum_min is not None:
++            # D5 curriculum warmup: sample only the fast half of the band so the
++            # policy keeps its walking incentive before the low-speed commands
++            # are introduced. Eval lanes always keep the validation command.
++            low = max(low, min(self.command_curriculum_min, high))
 +        self.commands[env_ids] = self.trot_command
 +        forward = torch.rand(len(env_ids), device=self.device) * (high - low) + low
 +        if self.num_eval_envs:
@@ -145,6 +194,8 @@ index 0000000..d4e2223
 +        # course term uses the same per-step units as the upstream tracking bonus:
 +        # WTW_BODY_TRACKING_WEIGHT=0 makes it a drop-in replacement for that bonus.
 +        self.course_step_weight = self.course_tracking_weight * self.dt
++        if self.command_curriculum_iters and self.command_curriculum_min is not None:
++            self.command_warmup_active = self.command_curriculum_min > self.cfg.commands.lin_vel_x[0]
 +        # Look up limits by joint name so they follow the Isaac Gym DOF order.
 +        limits = [self.JOINT_LIMITS[name.split("_")[1]] for name in self.dof_names]
 +        self.target_lower, self.target_upper = torch.tensor(limits, device=self.device).T
@@ -153,6 +204,74 @@ index 0000000..d4e2223
 +            raise ValueError("The physics timestep must evenly divide the 10 ms target interval")
 +        if self.cfg.control.decimation % self.target_ticks != 0:
 +            raise ValueError("The policy period must be a multiple of the target interval")
++
++    def _prepare_reward_function(self):
++        super()._prepare_reward_function()
++        # Design-matrix variants register the course/straightness terms as real
++        # reward-scale entries AFTER the base preparation: the base has already
++        # multiplied every cfg scale by dt, so register these with dt applied
++        # once, then append them to the reward loop. They then flow through
++        # rew_buf_pos/rew_buf_neg, i.e. BEFORE the Ji22 exp-clipping or the
++        # only_positive_rewards clip — unlike pilot v2's post-hoc rew_buf.sub_,
++        # which landed outside sigma_rew_neg scaling (~20x stronger than the
++        # nominal weight). Registering here also creates the episode/command
++        # sum ledgers the base loop writes for every reward name.
++        if self.course_tracking_weight:
++            if self.course_reward_mode == "pre_clip":
++                scale = -self.course_tracking_weight * self.dt
++            elif self.course_reward_mode == "bonus":
++                scale = self.course_tracking_weight * self.dt
++            else:
++                scale = 0.0
++            if scale:
++                self._register_reward_scale("course_tracking", scale, self._reward_course_tracking)
++        if self.straightness_weight and self.straightness_pre_clip:
++            self._register_reward_scale("straightness", -self.straightness_weight * self.dt,
++                                        self._reward_straightness)
++
++    def _register_reward_scale(self, name, scale, function):
++        self.reward_scales[name] = scale
++        self.reward_names.append(name)
++        self.reward_functions.append(function)
++        for ledger in (self.episode_sums, self.episode_sums_eval, self.command_sums):
++            ledger[name] = torch.zeros(self.num_envs, dtype=torch.float, device=self.device,
++                                       requires_grad=False)
++        self.episode_sums_eval[name][:] = -1.0
++
++    def _course_forward_error(self):
++        # Score against the command captured BEFORE LeggedRobot.step resampled
++        # commands: on resampling steps self.commands already holds the NEXT
++        # command while the robot acted on the previous one.
++        command = self._step_forward_command
++        if command is None:
++            command = self.commands[:, 0]
++        return self.course_forward_velocity - command
++
++    def _reward_course_tracking(self):
++        """Per-step course-speed term, called through the reward-scale loop.
++
++        Returns a POSITIVE magnitude in [0, 1]; the registered scale carries
++        the sign and the dt factor:
++          bonus    -> +weight*dt * exp(-e^2/sigma)      (reward, max at e=0)
++          pre_clip -> -weight*dt * (1-exp(-e^2/sigma))  (penalty, max at |e| large)
++        Keeping the raw term positive avoids a double negative (negative scale
++        times a negative raw would flip the penalty into a bonus).
++        """
++        bonus = course_tracking_bonus(self._course_forward_error(), self.course_tracking_sigma)
++        if self.course_reward_mode == "bonus":
++            return bonus
++        return 1.0 - bonus
++
++    def _straightness_cost(self):
++        lateral_sq = (self.lateral_offset / self.LATERAL_ERROR_SCALE_M).square()
++        heading_sq = (self.heading_error / self.HEADING_ERROR_SCALE_RAD).square()
++        # Average two bounded x²/(1+x²) costs; in [0, 1).
++        return 1 - 0.5 * (1 / (1 + lateral_sq) + 1 / (1 + heading_sq))
++
++    def _reward_straightness(self):
++        # Positive cost in [0, 1); the registered scale is negative, so the
++        # product is a penalty. Returning -cost here would double-negate.
++        return self._straightness_cost()
 +
 +    def reset_idx(self, env_ids):
 +        super().reset_idx(env_ids)
@@ -164,8 +283,9 @@ index 0000000..d4e2223
 +            self.course_forward_xy[env_ids] = torch.nn.functional.normalize(forward[:, :2], dim=1)
 +
 +    def compute_reward(self):
-+        super().compute_reward()
-+        # Upstream computes rewards after refreshing physics and before resetting finished envs.
++        # Course geometry must exist BEFORE the base reward loop: registered
++        # course/straightness reward-scale terms read lateral_offset,
++        # heading_error and course_forward_velocity.
 +        displacement = self.base_pos[:, :2] - self.course_origin_xy
 +        heading = quat_apply(self.base_quat, self.forward_vec)[:, :2]
 +        course_x, course_y = self.course_forward_xy.unbind(dim=1)
@@ -173,6 +293,9 @@ index 0000000..d4e2223
 +        self.heading_error = torch.atan2(course_x * heading[:, 1] - course_y * heading[:, 0],
 +                                         course_x * heading[:, 0] + course_y * heading[:, 1])
 +        self.course_forward_velocity = (self.root_states[:, 7:9] * self.course_forward_xy).sum(dim=1)
++        # The base loop adds the clipped total to episode_sums["total"] itself;
++        # post-hoc terms below subtract from both buffers explicitly.
++        super().compute_reward()
 +        if self.validation_active:
 +            evaluation = slice(self.num_train_envs, None)
 +            gravity = self.projected_gravity[evaluation]
@@ -181,28 +304,23 @@ index 0000000..d4e2223
 +                                        | (gravity[:, 0].abs() > sin(radians(50)))
 +                                        | (roll > radians(50)))
 +            self.validation_forward = (displacement[evaluation] * self.course_forward_xy[evaluation]).sum(dim=1)
-+        if self.straightness_step_weight:
-+            lateral_sq = (self.lateral_offset / self.LATERAL_ERROR_SCALE_M).square()
-+            heading_sq = (self.heading_error / self.HEADING_ERROR_SCALE_RAD).square()
-+            # Average two bounded x²/(1+x²) costs after the baseline reward shaping.
-+            cost = 1 - 0.5 * (1 / (1 + lateral_sq) + 1 / (1 + heading_sq))
-+            penalty = cost * self.straightness_step_weight
++        if self.straightness_step_weight and not self.straightness_pre_clip:
++            penalty = self._straightness_cost() * self.straightness_step_weight
 +            self.rew_buf.sub_(penalty)
 +            self.episode_sums["total"].sub_(penalty)
-+        if self.course_tracking_weight:
++        if self.course_tracking_weight and self.course_reward_mode == "post_clip":
 +            # Speed error along the initial course, not the body x-axis: pilot v1
 +            # showed body-frame tracking lets curved gaits satisfy the command.
 +            # exp(-e²/σ) shape matches the upstream tracking bonus (bounded, zero cost at e=0).
-+            # Score against the command captured BEFORE LeggedRobot.step resampled
-+            # commands: on resampling steps self.commands already holds the NEXT
-+            # command while the robot acted on the previous one.
-+            command = self._step_forward_command
-+            if command is None:
-+                command = self.commands[:, 0]
-+            forward_error = self.course_forward_velocity - command
-+            penalty = course_tracking_penalty(forward_error, self.COURSE_TRACKING_SIGMA) * self.course_step_weight
++            penalty = course_tracking_penalty(self._course_forward_error(),
++                                              self.course_tracking_sigma) * self.course_step_weight
 +            self.rew_buf.sub_(penalty)
 +            self.episode_sums["total"].sub_(penalty)
++
++    def set_command_warmup(self, active):
++        """D5 curriculum switch: while active, training commands are sampled
++        from [command_curriculum_min, max] instead of the full band."""
++        self.command_warmup_active = bool(active) and self.command_curriculum_min is not None
 +
 +    def check_termination(self):
 +        super().check_termination()
@@ -241,7 +359,9 @@ index 0000000..d4e2223
 +                    forward_velocity=self.base_lin_vel[:, 0], forward_command=forward_command,
 +                    lateral_offset=self.lateral_offset, heading_error=self.heading_error,
 +                    course_forward_velocity=self.course_forward_velocity,
-+                    course_tracking_weight=self.course_tracking_weight)
++                    course_tracking_weight=self.course_tracking_weight,
++                    course_reward_mode=self.course_reward_mode,
++                    command_warmup_active=self.command_warmup_active)
 +        return obs, reward, done, info
 diff --git a/go1_gym_learn/ppo_cse/__init__.py b/go1_gym_learn/ppo_cse/__init__.py
 index f1b0bdd..381805b 100755
@@ -667,7 +787,7 @@ index f1b0bdd..381805b 100755
      def log_video(self, it):
          if it - self.last_recording_it >= RunnerArgs.save_video_interval:
 diff --git a/go1_gym_learn/ppo_cse/ppo.py b/go1_gym_learn/ppo_cse/ppo.py
-index 5fd8375..4574bf2 100755
+index 5fd8375..05aeccf 100755
 --- a/go1_gym_learn/ppo_cse/ppo.py
 +++ b/go1_gym_learn/ppo_cse/ppo.py
 @@ -1,3 +1,7 @@
@@ -786,7 +906,24 @@ index 5fd8375..4574bf2 100755
  
              # Gradient step
              self.optimizer.zero_grad()
-@@ -191,15 +255,25 @@ class PPO:
+@@ -182,24 +246,37 @@ class PPO:
+                 adaptation_loss = F.mse_loss(adaptation_pred[:num_train, selection_indices], adaptation_target[:num_train, selection_indices])
+                 adaptation_test_loss = F.mse_loss(adaptation_pred[num_train:, selection_indices], adaptation_target[num_train:, selection_indices])
+ 
+-
+-
+-                self.adaptation_module_optimizer.zero_grad()
+-                adaptation_loss.backward()
+-                self.adaptation_module_optimizer.step()
++                # Design-matrix D6/D8: a zero adaptation LR freezes the module's
++                # supervised updates entirely (no optimizer step, no drift from
++                # this pathway). PPO gradients still flow THROUGH the module via
++                # the policy loss above; only the extra supervised step is off.
++                if PPO_Args.adaptation_module_learning_rate > 0:
++                    self.adaptation_module_optimizer.zero_grad()
++                    adaptation_loss.backward()
++                    self.adaptation_module_optimizer.step()
+ 
                  mean_adaptation_module_loss += adaptation_loss.item()
                  mean_adaptation_module_test_loss += adaptation_test_loss.item()
  
@@ -850,10 +987,10 @@ index 0000000..a48d783
 +        return True
 +    return reference_kl > reference_kl_max
 diff --git a/scripts/train.py b/scripts/train.py
-index d6aa3d2..ee11bc8 100755
+index d6aa3d2..c3f4bd0 100755
 --- a/scripts/train.py
 +++ b/scripts/train.py
-@@ -1,35 +1,277 @@
+@@ -1,35 +1,278 @@
 -def train_go1(headless=True):
 +import faulthandler
 +import json
@@ -1139,7 +1276,8 @@ index d6aa3d2..ee11bc8 100755
 +    torch.manual_seed(seed)
 +
 +
-+def configure_environment(num_envs, speed_min, speed_max, body_tracking_weight=1.0):
++def configure_environment(num_envs, speed_min, speed_max, body_tracking_weight=1.0,
++                          only_positive_rewards=False):
 +    from go1_gym.envs.base.legged_robot_config import Cfg
 +    from go1_gym.envs.go1.go1_config import config_go1
 +
@@ -1155,7 +1293,7 @@ index d6aa3d2..ee11bc8 100755
  
      Cfg.domain_rand.randomize_rigids_after_start = False
      Cfg.env.priv_observe_motion = False
-@@ -89,23 +331,8 @@ def train_go1(headless=True):
+@@ -89,23 +332,8 @@ def train_go1(headless=True):
      Cfg.env.observe_timing_parameter = False
      Cfg.env.observe_clock_inputs = True
  
@@ -1180,8 +1318,18 @@ index d6aa3d2..ee11bc8 100755
      Cfg.rewards.use_terminal_foot_height = False
      Cfg.rewards.use_terminal_body_height = True
      Cfg.rewards.terminal_body_height = 0.05
-@@ -148,109 +375,254 @@ def train_go1(headless=True):
-     Cfg.rewards.only_positive_rewards_ji22_style = True
+@@ -144,113 +372,306 @@ def train_go1(headless=True):
+     Cfg.reward_scales.collision = -5.0
+ 
+     Cfg.rewards.reward_container_name = "CoRLRewards"
+-    Cfg.rewards.only_positive_rewards = False
+-    Cfg.rewards.only_positive_rewards_ji22_style = True
++    # Design-matrix D1: restore the upstream base clipping (clip total at 0)
++    # instead of the Ji22 exp-compression. Penalties registered as reward-scale
++    # terms then act inside the clip with their nominal weight, not ~20x
++    # stronger outside sigma_rew_neg like pilot v2's post-hoc subtraction.
++    Cfg.rewards.only_positive_rewards = only_positive_rewards
++    Cfg.rewards.only_positive_rewards_ji22_style = not only_positive_rewards
      Cfg.rewards.sigma_rew_neg = 0.02
  
 +    Cfg.commands.command_curriculum = False
@@ -1268,8 +1416,13 @@ index d6aa3d2..ee11bc8 100755
 +    device = "cuda:0"
 +    seed_simulation(seed)
 +    # Keep one unscored training lane for the T3 environment's train/eval split.
++    # Design-matrix D1: pre_clip course penalties must act inside the
++    # only-positive clip, not the Ji22 exp-compression. The eval worker inherits
++    # the same flags from train.sh's environment.
++    only_positive = os.environ.get("WTW_ONLY_POSITIVE_REWARDS", "0") == "1"
 +    cfg = configure_environment(1, speed_min, speed_max,
-+                                float(os.environ.get("WTW_BODY_TRACKING_WEIGHT", "1")))
++                                float(os.environ.get("WTW_BODY_TRACKING_WEIGHT", "1")),
++                                only_positive_rewards=only_positive)
 +    eval_cfg = SimpleNamespace(env=SimpleNamespace(num_envs=num_envs, env_spacing=cfg.env.env_spacing,
 +                                                   episode_length_s=cfg.env.episode_length_s, record_video=False),
 +                               terrain=cfg.terrain, domain_rand=cfg.domain_rand, commands=cfg.commands)
@@ -1302,6 +1455,13 @@ index d6aa3d2..ee11bc8 100755
 +    straightness_ramp_iters = int(os.environ.get("WTW_STRAIGHTNESS_RAMP_ITERS", "0"))
 +    course_tracking_weight = float(os.environ.get("WTW_COURSE_TRACKING_WEIGHT", "0"))
 +    body_tracking_weight = float(os.environ.get("WTW_BODY_TRACKING_WEIGHT", "1"))
++    course_reward_mode = os.environ.get("WTW_COURSE_REWARD_MODE", "post_clip")
++    course_tracking_sigma = float(os.environ.get("WTW_COURSE_TRACKING_SIGMA", "0.25"))
++    straightness_pre_clip = os.environ.get("WTW_STRAIGHTNESS_PRE_CLIP", "0") == "1"
++    adaptation_learning_rate = float(os.environ.get("WTW_ADAPTATION_LR", "1e-4"))
++    command_curriculum_iters = int(os.environ.get("WTW_COMMAND_CURRICULUM_ITERS", "0"))
++    command_curriculum_min = float(os.environ.get("WTW_COMMAND_CURRICULUM_MIN", "0.4"))
++    save_interval = int(os.environ.get("WTW_SAVE_INTERVAL", "100"))
 +    reference_kl_weight = float(os.environ.get("WTW_REFERENCE_KL_WEIGHT", "0"))
 +    reference_kl_max = float(os.environ.get("WTW_REFERENCE_KL_MAX", "0"))
 +    speed_min = float(os.environ.get("WTW_FORWARD_SPEED_MIN", "0.1"))
@@ -1322,6 +1482,18 @@ index d6aa3d2..ee11bc8 100755
 +        raise ValueError("WTW_COURSE_TRACKING_WEIGHT must be finite and non-negative")
 +    if not isfinite(body_tracking_weight) or body_tracking_weight < 0:
 +        raise ValueError("WTW_BODY_TRACKING_WEIGHT must be finite and non-negative")
++    if course_reward_mode not in ("post_clip", "pre_clip", "bonus", "off"):
++        raise ValueError("WTW_COURSE_REWARD_MODE must be post_clip, pre_clip, bonus or off")
++    if not isfinite(course_tracking_sigma) or course_tracking_sigma <= 0:
++        raise ValueError("WTW_COURSE_TRACKING_SIGMA must be finite and positive")
++    if not isfinite(adaptation_learning_rate) or adaptation_learning_rate < 0:
++        raise ValueError("WTW_ADAPTATION_LR must be finite and non-negative (0 freezes the supervised step)")
++    if command_curriculum_iters < 0:
++        raise ValueError("WTW_COMMAND_CURRICULUM_ITERS must be non-negative")
++    if not isfinite(command_curriculum_min) or not speed_min <= command_curriculum_min <= speed_max:
++        raise ValueError("WTW_COMMAND_CURRICULUM_MIN must lie inside the forward command range")
++    if save_interval < 1:
++        raise ValueError("WTW_SAVE_INTERVAL must be a positive integer")
 +    if not isfinite(reference_kl_weight) or reference_kl_weight < 0:
 +        raise ValueError("WTW_REFERENCE_KL_WEIGHT must be finite and non-negative")
 +    if not isfinite(reference_kl_max) or reference_kl_max < 0:
@@ -1395,14 +1567,16 @@ index d6aa3d2..ee11bc8 100755
 +        raise RuntimeError("CUDA is required for Isaac Gym T3 training")
 +    device = "cuda:0"
 +    seed_simulation(seed)
-+    Cfg = configure_environment(num_envs, speed_min, speed_max, body_tracking_weight)
++    only_positive_rewards = os.environ.get("WTW_ONLY_POSITIVE_REWARDS", "0") == "1"
++    Cfg = configure_environment(num_envs, speed_min, speed_max, body_tracking_weight,
++                                only_positive_rewards=only_positive_rewards)
 +
 +    # Use small updates to keep the initial walking policy while adapting to PD.
 +    PPO_Args.learning_rate = learning_rate
-+    PPO_Args.adaptation_module_learning_rate = 1e-4
++    PPO_Args.adaptation_module_learning_rate = adaptation_learning_rate
 +    PPO_Args.schedule = "fixed"
 +    RunnerArgs.save_video_interval = 0
-+    RunnerArgs.save_interval = 100
++    RunnerArgs.save_interval = save_interval
 +
 +    gpu = torch.cuda.get_device_name(0)
 +    initial_straightness_weight = 0.0 if straightness_ramp_iters else straightness_weight
@@ -1415,7 +1589,13 @@ index d6aa3d2..ee11bc8 100755
 +                    straightness_lateral_scale_m=T3ForwardEnv.LATERAL_ERROR_SCALE_M,
 +                    straightness_heading_scale_deg=degrees(T3ForwardEnv.HEADING_ERROR_SCALE_RAD),
 +                    course_tracking_weight=course_tracking_weight,
-+                    course_tracking_sigma=T3ForwardEnv.COURSE_TRACKING_SIGMA,
++                    course_tracking_sigma=course_tracking_sigma,
++                    course_reward_mode=course_reward_mode,
++                    straightness_pre_clip=straightness_pre_clip,
++                    only_positive_rewards=only_positive_rewards,
++                    command_curriculum_iters=command_curriculum_iters,
++                    command_curriculum_min=command_curriculum_min if command_curriculum_iters else None,
++                    save_interval=save_interval,
 +                    body_tracking_weight=body_tracking_weight,
 +                    commanded_forward_velocity_range=Cfg.commands.lin_vel_x, gpu=gpu,
 +                    target_kl=float(os.environ.get("WTW_TARGET_KL", "0")),
@@ -1439,7 +1619,12 @@ index d6aa3d2..ee11bc8 100755
 +          f"ramp iterations {straightness_ramp_iters}", flush=True)
 +    env = T3ForwardEnv(sim_device=device, headless=True, cfg=Cfg, eval_cfg=None,
 +                       straightness_weight=initial_straightness_weight,
-+                       course_tracking_weight=course_tracking_weight)
++                       course_tracking_weight=course_tracking_weight,
++                       course_reward_mode=course_reward_mode,
++                       course_tracking_sigma=course_tracking_sigma,
++                       straightness_pre_clip=straightness_pre_clip,
++                       command_curriculum_iters=command_curriculum_iters,
++                       command_curriculum_min=command_curriculum_min if command_curriculum_iters else None)
 +    training["straightness_max_step_penalty"] = straightness_weight * env.dt
 +    training["course_tracking_max_step_penalty"] = course_tracking_weight * env.dt
 +    logger.log_params(AC_Args=vars(AC_Args), PPO_Args=vars(PPO_Args), RunnerArgs=vars(RunnerArgs),
@@ -1495,6 +1680,13 @@ index d6aa3d2..ee11bc8 100755
 +                ramp_fraction = min(metrics["iteration"] / straightness_ramp_iters, 1.0)
 +                env.straightness_weight = straightness_weight * ramp_fraction
 +                env.straightness_step_weight = env.straightness_weight * env.dt
++                if straightness_pre_clip and "straightness" in env.reward_scales:
++                    # D3: keep the registered pre-clip scale in sync with the ramp.
++                    env.reward_scales["straightness"] = -env.straightness_weight * env.dt
++            if command_curriculum_iters:
++                # D5 curriculum: warmup band [min, max] for the first N iterations,
++                # then the full commanded band. Applies on the next resampling.
++                env.set_command_warmup(metrics["iteration"] < command_curriculum_iters)
 +
 +        def report_kl_stop(event):
 +            (run_dir / "kl-stop.json").write_text(json.dumps(event, indent=2, allow_nan=False) + "\n",

@@ -22,6 +22,14 @@ reference_kl_weight=0
 reference_kl_max=0
 course_tracking_weight=0
 body_tracking_weight=1
+course_reward_mode=post_clip
+course_tracking_sigma=0.25
+straightness_pre_clip=0
+only_positive_rewards=0
+adaptation_lr=1e-4
+command_curriculum_iters=0
+command_curriculum_min=0.4
+save_interval=100
 forward_speed_min=0.1
 forward_speed_max=0.6
 eval_every=0
@@ -60,6 +68,28 @@ Usage: bash T3/train.sh [options]
   --body-tracking-weight W
                       scale of the upstream body-frame tracking_lin_vel bonus
                       (default 1; set 0 when course tracking replaces it)
+  --course-reward-mode MODE
+                      where the course term acts (default post_clip):
+                        post_clip  pilot v2: subtract penalty AFTER Ji22 clipping
+                        pre_clip   D1: negative reward-scale term BEFORE clipping
+                        bonus      D2/D4/D6: positive exp(-e^2/sigma) bonus
+                        off        no course term
+  --course-tracking-sigma S
+                      exp shape scale of the course term in (m/s)^2 (default 0.25)
+  --straightness-pre-clip
+                      D3: register straightness as a negative reward-scale term
+                      before clipping instead of subtracting it post-hoc
+  --only-positive-rewards
+                      D1: clip the total reward at zero (upstream base) instead of
+                      the Ji22 exp-compression; penalties then act at nominal weight
+  --adaptation-lr LR  adaptation-module supervised LR (default 1e-4; 0 freezes it)
+  --command-curriculum-iters N
+                      D5: sample commands from [MIN, MAX] for the first N
+                      iterations, then the full range (default 0, disabled)
+  --command-curriculum-min V
+                      D5: warmup minimum forward command in m/s (default 0.4)
+  --save-interval N   save a numbered checkpoint every N iterations (default 100;
+                      with --eval-every, checkpoints are also saved every eval)
   --forward-speed-range MIN MAX
                       forward commands in m/s (default 0.1 0.6)
   --eval-every N      run isolated Isaac evaluation every N iterations (default 0, disabled)
@@ -81,7 +111,7 @@ die() { printf 'T3 training: %s\n' "$*" >&2; exit 1; }
 
 while (($#)); do
     case "$1" in
-        --isaac-gym|--iterations|--envs|--seed|--learning-rate|--target-kl|--straightness-weight|--straightness-ramp|--reference-kl-weight|--reference-kl-max|--course-tracking-weight|--body-tracking-weight|--eval-every|--early-stopping-rounds|--eval-envs|--eval-timeout|--checkpoint|--cache|--output)
+        --isaac-gym|--iterations|--envs|--seed|--learning-rate|--target-kl|--straightness-weight|--straightness-ramp|--reference-kl-weight|--reference-kl-max|--course-tracking-weight|--body-tracking-weight|--course-reward-mode|--course-tracking-sigma|--adaptation-lr|--command-curriculum-iters|--command-curriculum-min|--save-interval|--eval-every|--early-stopping-rounds|--eval-envs|--eval-timeout|--checkpoint|--cache|--output)
             (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || die "missing value for $1"
             case "$1" in
                 --isaac-gym) isaac_input=$2 ;;
@@ -96,6 +126,12 @@ while (($#)); do
                 --reference-kl-max) reference_kl_max=$2 ;;
                 --course-tracking-weight) course_tracking_weight=$2 ;;
                 --body-tracking-weight) body_tracking_weight=$2 ;;
+                --course-reward-mode) course_reward_mode=$2 ;;
+                --course-tracking-sigma) course_tracking_sigma=$2 ;;
+                --adaptation-lr) adaptation_lr=$2 ;;
+                --command-curriculum-iters) command_curriculum_iters=$2 ;;
+                --command-curriculum-min) command_curriculum_min=$2 ;;
+                --save-interval) save_interval=$2 ;;
                 --eval-every) eval_every=$2 ;;
                 --early-stopping-rounds) early_stopping_rounds=$2 ;;
                 --eval-envs) eval_envs=$2 ;;
@@ -112,6 +148,8 @@ while (($#)); do
             forward_speed_max=$3
             shift 3
             ;;
+        --straightness-pre-clip) straightness_pre_clip=1; shift ;;
+        --only-positive-rewards) only_positive_rewards=1; shift ;;
         --prepare-only) prepare_only=true; shift ;;
         --wandb)
             [[ "$wandb_mode" != online ]] || die '--wandb and --wandb-online are mutually exclusive'
@@ -134,6 +172,10 @@ done
 [[ "$eval_every" =~ ^(0|[1-9][0-9]*)$ ]] || die '--eval-every must be a non-negative integer'
 [[ "$straightness_ramp" =~ ^(0|[1-9][0-9]*)$ ]] || die '--straightness-ramp must be a non-negative integer'
 [[ "$early_stopping_rounds" =~ ^(0|[1-9][0-9]*)$ ]] || die '--early-stopping-rounds must be a non-negative integer'
+[[ "$command_curriculum_iters" =~ ^(0|[1-9][0-9]*)$ ]] || die '--command-curriculum-iters must be a non-negative integer'
+[[ "$save_interval" =~ ^[1-9][0-9]*$ ]] || die '--save-interval must be a positive integer'
+[[ "$course_reward_mode" == post_clip || "$course_reward_mode" == pre_clip || "$course_reward_mode" == bonus || "$course_reward_mode" == off ]] || \
+    die '--course-reward-mode must be post_clip, pre_clip, bonus or off'
 [[ "$eval_envs" =~ ^[1-9][0-9]*$ ]] || die '--eval-envs must be a positive integer'
 [[ "$eval_timeout" =~ ^[1-9][0-9]*$ ]] || die '--eval-timeout must be a positive integer'
 [[ "$early_stopping_rounds" == 0 || "$eval_every" != 0 ]] || die '--early-stopping-rounds requires a positive --eval-every'
@@ -173,6 +215,13 @@ python3.8 -c 'import math, sys; w = float(sys.argv[1]); sys.exit(not (math.isfin
     "$course_tracking_weight" 2>/dev/null || die '--course-tracking-weight must be a non-negative finite number'
 python3.8 -c 'import math, sys; w = float(sys.argv[1]); sys.exit(not (math.isfinite(w) and w >= 0))' \
     "$body_tracking_weight" 2>/dev/null || die '--body-tracking-weight must be a non-negative finite number'
+python3.8 -c 'import math, sys; s = float(sys.argv[1]); sys.exit(not (math.isfinite(s) and s > 0))' \
+    "$course_tracking_sigma" 2>/dev/null || die '--course-tracking-sigma must be a positive finite number'
+python3.8 -c 'import math, sys; lr = float(sys.argv[1]); sys.exit(not (math.isfinite(lr) and lr >= 0))' \
+    "$adaptation_lr" 2>/dev/null || die '--adaptation-lr must be a non-negative finite number (0 freezes the module)'
+python3.8 -c 'import sys; v, lo, hi = map(float, sys.argv[1:]); sys.exit(not (lo <= v <= hi))' \
+    "$command_curriculum_min" "$forward_speed_min" "$forward_speed_max" 2>/dev/null || \
+    die '--command-curriculum-min must lie inside the forward speed range'
 python3.8 -c 'import sys; lo, hi = map(float, sys.argv[1:]); sys.exit(not (0.1 <= lo <= hi <= 0.6))' \
     "$forward_speed_min" "$forward_speed_max" 2>/dev/null || die 'forward speed range must satisfy 0.1 <= MIN <= MAX <= 0.6 m/s'
 
@@ -294,6 +343,10 @@ printf 'Experiment directory: %s\n' "$run_dir"
     printf 'straightness_ramp_iterations=%s\nreference_kl_weight=%s\n' "$straightness_ramp" "$reference_kl_weight"
     printf 'reference_kl_max=%s\ncourse_tracking_weight=%s\nbody_tracking_weight=%s\n' \
         "$reference_kl_max" "$course_tracking_weight" "$body_tracking_weight"
+    printf 'course_reward_mode=%s\ncourse_tracking_sigma=%s\nstraightness_pre_clip=%s\nonly_positive_rewards=%s\n' \
+        "$course_reward_mode" "$course_tracking_sigma" "$straightness_pre_clip" "$only_positive_rewards"
+    printf 'adaptation_lr=%s\ncommand_curriculum_iters=%s\ncommand_curriculum_min=%s\nsave_interval=%s\n' \
+        "$adaptation_lr" "$command_curriculum_iters" "$command_curriculum_min" "$save_interval"
     printf 'target_kl=%s\neval_every=%s\nearly_stopping_rounds=%s\neval_envs=%s\neval_timeout_seconds=%s\n' \
         "$target_kl" "$eval_every" "$early_stopping_rounds" "$eval_envs" "$eval_timeout"
 } > "$run_dir/experiment.txt"
@@ -311,6 +364,11 @@ export WTW_STRAIGHTNESS_WEIGHT="$straightness_weight"
 export WTW_STRAIGHTNESS_RAMP_ITERS="$straightness_ramp" WTW_REFERENCE_KL_WEIGHT="$reference_kl_weight"
 export WTW_REFERENCE_KL_MAX="$reference_kl_max"
 export WTW_COURSE_TRACKING_WEIGHT="$course_tracking_weight" WTW_BODY_TRACKING_WEIGHT="$body_tracking_weight"
+export WTW_COURSE_REWARD_MODE="$course_reward_mode" WTW_COURSE_TRACKING_SIGMA="$course_tracking_sigma"
+export WTW_STRAIGHTNESS_PRE_CLIP="$straightness_pre_clip" WTW_ONLY_POSITIVE_REWARDS="$only_positive_rewards"
+export WTW_ADAPTATION_LR="$adaptation_lr"
+export WTW_COMMAND_CURRICULUM_ITERS="$command_curriculum_iters" WTW_COMMAND_CURRICULUM_MIN="$command_curriculum_min"
+export WTW_SAVE_INTERVAL="$save_interval"
 export WTW_FORWARD_SPEED_MIN="$forward_speed_min" WTW_FORWARD_SPEED_MAX="$forward_speed_max"
 
 run_trainer() {
