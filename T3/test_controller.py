@@ -15,8 +15,9 @@ class HeadingHoldTest(unittest.TestCase):
     forward = (0.6, 0.0, 0.0)
     home = (0.0, 0.8, -1.5) * 4
 
-    def make_controller(self, gain=None):
+    def make_controller(self, gain=None, **overrides):
         settings = {} if gain is None else {"T3_HEADING_GAIN": gain}
+        settings.update(overrides)
         with patch.dict("os.environ", settings, clear=True), patch("controller.WalkTheseWays") as policy:
             policy.return_value.step.return_value = self.home
             return Controller(self.home)
@@ -60,6 +61,33 @@ class HeadingHoldTest(unittest.TestCase):
         self.assertEqual(self.command(controller, 5, 100), self.forward)
         controller.reset()
         self.assertEqual(self.command(controller, 0, 115), self.forward)
+
+    def test_fast_straight_ramp_keeps_heading_feedback_and_resets_at_stop(self):
+        controller = self.make_controller("2.4", T3_FORWARD_BOOST_MPS="0.24", T3_START_RAMP_S="1",
+                                          T3_LATERAL_BIAS_MPS="0.045")
+        start = self.command(controller, 0, 0)
+        self.assertAlmostEqual(start[0], 0.2)
+        self.assertAlmostEqual(start[1], 0.045 * 0.2 / 0.84)
+        self.assertEqual(start[2], 0)
+        middle = self.command(controller, 25, 2)
+        self.assertAlmostEqual(middle[0], 0.52)
+        self.assertAlmostEqual(middle[2], -2.4 * radians(2))
+        final = self.command(controller, 50, 0)
+        self.assertAlmostEqual(final[0], 0.84)
+        self.assertAlmostEqual(final[1], 0.045)
+        self.command(controller, 51, 0, (0.0, 0.0, 0.0))
+        self.assertAlmostEqual(self.command(controller, 52, 15)[0], 0.2)
+
+    def test_shape_leaves_low_speed_and_deliberate_turns_unchanged(self):
+        controller = self.make_controller("2.4", T3_FORWARD_BOOST_MPS="0.24", T3_START_RAMP_S="0.65",
+                                          T3_LATERAL_BIAS_MPS="0.045")
+        slow = (0.4, 0.0, 0.0)
+        self.assertEqual(self.command(controller, 0, 0, slow), slow)
+        turn = (0.6, 0.0, 0.1)
+        self.assertEqual(self.command(controller, 50, 10, turn), turn)
+        restarted = self.command(controller, 51, 15)
+        self.assertAlmostEqual(restarted[0], 0.2)
+        self.assertEqual(restarted[2], 0)
 
 
 class PolicyCommandStreamTest(unittest.TestCase):

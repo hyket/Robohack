@@ -539,10 +539,11 @@ find "$incoming" -name trained-checkpoints.sha256 -print</code></pre></figure>
         <figure class="terminal"><figcaption>macOS · войти в Lima</figcaption><pre tabindex="0"><code>cd ~/code/Robohack
 limactl start robohack
 limactl shell --workdir "$PWD" robohack sg docker -c bash</code></pre></figure>
-        <p>Для серий понадобятся Python 3.10+, Docker Engine, Buildx, Compose и публичный <code>run_local.py</code>. Если в <code>T3</code> уже распакован каталог организаторов, пропустите скачивание исходников. На Mac следующий блок для исходников выполняйте в терминале macOS, поскольку профиль Lima может монтировать репозиторий только для чтения. На Linux используйте обычный терминал.</p>
+        <p>Для серий понадобятся Python 3.10+, Docker Engine, Buildx, Compose и публичный <code>run_local.py</code>. Если в <code>output/simulator/</code> уже распакован каталог организаторов, пропустите скачивание исходников. На Mac следующий блок для исходников выполняйте в терминале macOS, поскольку профиль Lima может монтировать репозиторий только для чтения. На Linux используйте обычный терминал.</p>
         <figure class="terminal"><figcaption>Хост macOS или Linux · получить исходники Simulator</figcaption><pre tabindex="0"><code>sim_revision=3473f086fd8a111592b4b9d822500c79f20c811a
-sim_dir="$PWD/T3/go1-simulator-public-$sim_revision"
+sim_dir="$PWD/output/simulator/go1-simulator-public-$sim_revision"
 if [ ! -f "$sim_dir/run_local.py" ]; then
+  mkdir -p "$PWD/output/simulator"
   git init "$sim_dir"
   git -C "$sim_dir" fetch --depth 1 https://github.com/Urika000/go1-simulator-public.git "$sim_revision" &amp;&amp; \
     git -C "$sim_dir" checkout --detach FETCH_HEAD
@@ -551,7 +552,7 @@ fi</code></pre></figure>
 docker buildx version
 docker compose version
 python3 --version
-sim_dir="$PWD/T3/go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a"
+sim_dir="$PWD/output/simulator/go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a"
 sim_image=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
 docker pull --platform linux/amd64 "$sim_image"</code></pre></figure>
         <p>Если уже есть собранный из той же публичной версии образ <code>robohack-t2-sim-source:local</code>, можно задать <code>sim_image=robohack-t2-sim-source:local</code> и пропустить скачивание. Все измерения одной серии сравнения делайте с одним тегом и одним запускателем. <a href="../T3/README.md">Локальный запуск T3</a> · <a href="https://github.com/Urika000/go1-simulator-public/tree/3473f086fd8a111592b4b9d822500c79f20c811a">Зафиксированные исходники Simulator</a></p>
@@ -738,15 +739,19 @@ limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
 
         <h3>Разгон, замедление и остановка</h3>
         <p>Обе модели прошли все шесть эпизодов с профилем <code>0 → 0,2 → 0,6 → 0,2 → 0</code> м/с. Каждую ненулевую команду удерживали 5 с. К концу ступени 0,6 м/с сток держал 0,406 м/с, наша модель 0,374 м/с. На первой ступени 0,2 м/с обе политики кратковременно перебрали скорость. После команды 0 наша модель прошла вперёд ещё 2,09 см и установилась в пределах ±0,05 м/с за 0,70 с. Пиковый снос за весь профиль составил 0,603 м у стока и 0,325 м у нашей модели. Все расчёты сделаны в симуляции. <a href="../T3/EXPERIMENT_LOG.md#speed-profile">Таблица переходов</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-2026-11-29/speed-comparison.png">Графики</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-2026-11-29/summary.json">Исходные трассы и сводка</a></p>
+
+        <h3>Пилот PPO на удержание скорости</h3>
+        <p><code>v1-speed-pilot-100</code> получил 100 обновлений от <code>v0-ppo-control-200</code> на командах 0,4–0,6 м/с. Обучение на RTX 3060 заняло 241 с. В Isaac Gym средняя ошибка продольной скорости в системе корпуса снизилась с 0,171 до 0,113 м/с по первым и последним десяти обновлениям. В новом парном ROS/MuJoCo с одинаковым Safety Block и IMU 2,4 пилот не подтвердил прирост скорости. <a href="../T3/MODELS.md#v1-speed-pilot-100">Происхождение весов</a></p>
+        <p>При команде 0,6 м/с обе политики прошли 10 из 10 эпизодов. Фактическая медианная скорость эталона и пилота составила 0,342 и 0,336 м/с. Медианный пиковый снос вырос с 0,135 до 0,313 м, худший — с 0,227 до 0,369 м. На 0,4 и 0,2 м/с пилот также медленнее. Рабочей моделью остаётся <code>v0-ppo-control-200</code>. <a href="../T3/EXPERIMENT_LOG.md#7-пилот-на-удержание-скорости--29-ноября">Полный протокол и сравнение</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-pilot-5TOL2wzY/summary.json">Метрики и ссылки на трассы</a></p>
+        <p>В профиле смены скорости обе политики завершили по три эпизода. После команды 0 продвижение составило около 2,2 см у каждой. Замедление до 0,2 м/с заняло 0,45 с у эталона и 1,40 с у пилота по времени установления. Пиковый снос за профиль вырос с 0,109 до 0,255 м по медиане.</p>
       </section>
 
       <section id="next" aria-labelledby="next-title">
         <h2 id="next-title">Следующие эксперименты</h2>
-        <p class="lede">Первый пилот проверяет, можно ли уменьшить устойчивый недобор скорости на 0,4–0,6 м/с и сохранить прямолинейность.</p>
+        <p class="lede">Первый пилот завершён. На 0,6 м/с он не достиг цели по снижению ошибки на 0,03 м/с и увеличил пиковый снос.</p>
         <ol>
-          <li><strong>100 обновлений PPO.</strong> Начать с <code>control@200</code> и подавать команды 0,4–0,6 м/с. Малый learning rate и reference KL ограничивают изменение исходной политики. <a href="../T3/EXPERIMENTS.md#пилот-на-скорость-в-windows">Команды Windows и WSL</a></li>
-          <li><strong>Отбор в MuJoCo.</strong> При команде 0,6 м/с целимся в снижение ошибки хотя бы на 0,03 м/с и 10 из 10 успешных проходов. Сохраняем сравнение сноса и проверяем скорость на 0,2 и 0,4 м/с.</li>
-          <li><strong>Контроль переходов.</strong> Повторяем профиль на новых весах и сравниваем стартовый перебор, тормозной путь и снос. Отдельное обучение переходам имеет смысл рассмотреть по итогу пилота.</li>
+          <li><strong>Сопоставить Isaac Gym и MuJoCo.</strong> Сравнить исходные и итоговые веса без обновлений на одинаковых фиксированных командах 0,4 и 0,6 м/с. Измерять скорость вдоль исходного курса и пиковый снос на согласованных интервалах.</li>
+          <li><strong>Отбор в MuJoCo.</strong> При команде 0,6 м/с целимся в снижение ошибки хотя бы на 0,03 м/с и 10 из 10 успешных проходов. Сохраняем сравнение сноса, остальных постоянных команд и остановки. <a href="../T3/EXPERIMENTS.md#пилот-на-скорость-в-windows">Параметры пилота и критерии</a></li>
         </ol>
         <p>Параллельная задача — воспроизвести номинальную серию из чистого клона с фиксированными версиями симулятора и весов. <a href="../T3/EXPERIMENTS.md#следующие-эксперименты">План и критерии</a> · <a href="../T3/EXPERIMENT_LOG.md">Полный журнал гипотез</a></p>
       </section>

@@ -3,11 +3,14 @@
 
 This uses the public simulator's physics and motor law, the participant's
 controller and Safety Block, and demo.Episode scoring. Physics and state run
-at 500 Hz and command publication at 100 Hz on the same simulation timebase.
+at 500 Hz and command publication defaults to 100 Hz on the same timebase.
 The Safety Block receives each proposal before its tick. Validation completes
 before the next tick, when the accepted command can first reach the motors.
-This fixes transport and validation timing that varies under ROS and Docker.
-The initial command is available from startup and the first frame is time zero.
+The optional scenario field control_intervals_ms repeats a nonempty sequence
+of 10, 12, or 14 ms publication intervals to approximate transport cadence.
+The optional scenario field start_hold_s advances the public simulator's stand
+controller before the episode starts, rounded to the nearest physics step.
+The first frame, control schedule, and scoring warmup use episode-relative time.
 """
 
 import argparse
@@ -17,17 +20,18 @@ import os
 import re
 import sys
 from functools import partial
+from itertools import cycle
 from pathlib import Path
 from unittest.mock import patch
 
 import mujoco
 import numpy as np
+from demo import MAX_DURATION_S, SIMULATOR_REVISION, WARMUP_S, Episode, euler_angles, simulator_directory
 
 
-SIMULATOR_REVISION = '3473f086fd8a111592b4b9d822500c79f20c811a'
 MUJOCO_VERSION = '3.3.7'
 HERE = Path(__file__).resolve().parent
-SIMULATOR = HERE / f'go1-simulator-public-{SIMULATOR_REVISION}'
+SIMULATOR = simulator_directory()
 SCENE = SIMULATOR / 'models/mujoco/unitree_go1/scene.xml'
 SAFETY = HERE.parent / 'T2/t2_checked'
 sys.path[:0] = [str(SAFETY), str(SIMULATOR / 'go1_ws/src/go1_unitree_bridge')]
@@ -35,10 +39,9 @@ sys.path[:0] = [str(SAFETY), str(SIMULATOR / 'go1_ws/src/go1_unitree_bridge')]
 import controller as controller_module
 from collision_guard import CollisionGuard
 from controller import Controller, PolicyCommandStream
-from demo import MAX_DURATION_S, WARMUP_S, Episode, euler_angles
 from go1_unitree_bridge import core
 from policy import WalkTheseWays
-from safety_block import JOINT_NAMES, NUMERIC_FIELDS, PUBLISH_PERIOD_NS, SERVO_MODE, hold_command
+from safety_block import JOINT_NAMES, NUMERIC_FIELDS, PUBLISH_PERIOD_NS, SERVO_MODE
 from t2_checks import ManualWorker
 from t2_checks import test_message_type as make_message
 
@@ -49,6 +52,26 @@ FIXED_SPEEDS = (0.2, 0.4, 0.6)
 SIM_MOTOR_DAMPING = 2.0
 SCENARIO_NUMBERS = ('sliding_friction', 'roll_deg', 'pitch_deg', 'push_force_n',
                     'push_at_scored_s', 'push_duration_s')
+
+
+def start_hold_duration(scenario):
+    duration = scenario.get('start_hold_s')
+    if duration is None:
+        return 0.0
+    if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
+        raise ValueError(f'{scenario["id"]}: start_hold_s must be finite and nonnegative')
+    return duration
+
+
+def control_intervals(scenario):
+    intervals = scenario.get('control_intervals_ms')
+    if intervals is None:
+        return ()
+    if not isinstance(intervals, (list, tuple)) or not intervals or any(
+        type(value) is not int or value not in (10, 12, 14) for value in intervals
+    ):
+        raise ValueError(f'{scenario["id"]}: control_intervals_ms must be a nonempty sequence of 10, 12, or 14')
+    return intervals
 
 
 def load_scenarios(path):
@@ -69,6 +92,8 @@ def load_scenarios(path):
             value = row.get(field)
             if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
                 raise ValueError(f'{name}: {field} must be finite')
+        start_hold_duration(row)
+        control_intervals(row)
         friction = row.get('sliding_friction')
         if friction is not None and friction <= 0:
             raise ValueError(f'{name}: sliding_friction must be positive')
@@ -88,6 +113,9 @@ def wire_command(message):
 
 
 def run_scenario(scenario, weights, gain, *, command_changes=None, profile_duration=None):
+    start_hold_s = start_hold_duration(scenario)
+    control_intervals_ms = control_intervals(scenario)
+    control_intervals_ns = tuple(value * 1_000_000 for value in control_intervals_ms) or (PUBLISH_PERIOD_NS,)
     model = mujoco.MjModel.from_xml_path(str(SCENE))
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key('home').id)
@@ -122,8 +150,22 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     dq_addresses = [model.joint(name).dofadr[0] for name in core.JOINT_NAMES]
     trunk = model.body('trunk').id
     tick_ns = round(model.opt.timestep * NS_PER_S)
-    if PUBLISH_PERIOD_NS % tick_ns:
-        raise ValueError('the pinned physics step does not divide the command period')
+    if any(interval % tick_ns for interval in control_intervals_ns):
+        raise ValueError('the pinned physics step does not divide a command interval')
+
+    # The public MuJoCo node applies this servo hold before its first LowCmd.
+    # Safety starts with the XML home target, which is a different posture.
+    stand_mode = np.full(len(core.JOINT_NAMES), core.MODE_SERVO)
+    stand_zero = np.zeros(len(core.JOINT_NAMES))
+    initial_hold = dict(mode=stand_mode, q=core.STAND_Q, dq=stand_zero, tau=stand_zero, kp=40.0, kd=2.0)
+    start_hold_steps = round(start_hold_s / model.opt.timestep)
+    start_hold_ns = start_hold_steps * tick_ns
+    for _ in range(start_hold_steps):
+        data.qfrc_applied[dq_addresses] = core.motor_torque(
+            stand_mode, core.STAND_Q, stand_zero, stand_zero, initial_hold['kp'], initial_hold['kd'],
+            data.qpos[q_addresses], data.qvel[dq_addresses],
+        )
+        mujoco.mj_step(model, data)
 
     guard = CollisionGuard(SAFETY / 'model/scene.xml', SAFETY / 't2_collision_pairs.csv', JOINT_NAMES)
     worker = ManualWorker()
@@ -134,9 +176,7 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     ):
         controller = Controller(stream.last_angles)
 
-    # Public bootstrap hold uses STAND_Q before the first received LowCmd.
-    applied = core.read_low_cmd(hold_command(make_message, core.STAND_Q))
-    initial_hold = applied
+    applied = initial_hold
     speed = command_changes[0][1] if command_changes else VELOCITY[0]
     if profile_duration is None:
         episode = Episode(speed, MAX_DURATION_S)
@@ -165,6 +205,8 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     pelvis_force = data.xfrc_applied[trunk]
 
     now_ns = 0
+    publish_intervals = cycle(control_intervals_ns)
+    next_publish_ns = next(publish_intervals)
     while episode.result is None:
         stamp = now_ns / NS_PER_S
         q = data.qpos[q_addresses]
@@ -173,7 +215,8 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
         if episode.result is not None:
             break
 
-        if now_ns and now_ns % PUBLISH_PERIOD_NS == 0:
+        if now_ns == next_publish_ns:
+            next_publish_ns += next(publish_intervals)
             if change is not None and now_ns >= change[0]:
                 velocity = (change[1], 0.0, 0.0)
                 recorded_changes.append([stamp, velocity[0]])
@@ -223,7 +266,7 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
                 contact_min = min(contact_min, first, second)
                 contact_max = max(contact_max, first, second)
         now_ns += tick_ns
-        if not math.isclose(data.time, now_ns / NS_PER_S, abs_tol=1e-9):
+        if not math.isclose(data.time, (start_hold_ns + now_ns) / NS_PER_S, abs_tol=1e-9):
             raise RuntimeError(f'{scenario["id"]}: native physics time diverged from control time')
 
     friction_verified = bool(contact_count) and all(
@@ -267,11 +310,17 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
             'checkpoint': weights.name,
             'heading_gain': gain,
             'physics_step_s': tick_ns / NS_PER_S,
-            'safety_validation_latency_s': PUBLISH_PERIOD_NS / NS_PER_S,
+            'safety_validation_latency_s': (
+                control_intervals_ns[0] / NS_PER_S if len(set(control_intervals_ns)) == 1 else None
+            ),
             'safety_rejections': reject_count,
             'first_safety_rejection': first_rejection,
         },
     }
+    if start_hold_steps:
+        trace['native']['start_hold_s'] = start_hold_ns / NS_PER_S
+    if control_intervals_ms:
+        trace['native']['lowcmd_times_s'] = episode.commands['/lowcmd']
     if command_changes is not None:
         trace['command_changes'] = recorded_changes
         trace['native']['safety_rejection_events'] = rejection_events

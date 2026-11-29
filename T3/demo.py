@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 
+SIMULATOR_REVISION = '3473f086fd8a111592b4b9d822500c79f20c811a'
 WARMUP_S = 1.5
 DISTANCE_M = 3.0
 MAX_DURATION_S = 90.0
@@ -23,6 +24,14 @@ JOINT_NAMES = [
     for leg in ('FR', 'FL', 'RR', 'RL')
     for joint in ('hip', 'thigh', 'calf')
 ]
+
+
+def simulator_directory():
+    t3 = Path(__file__).resolve().parent
+    name = f'go1-simulator-public-{SIMULATOR_REVISION}'
+    canonical = t3.parent / 'output' / 'simulator' / name
+    legacy = t3 / name
+    return legacy if not canonical.is_dir() and legacy.is_dir() else canonical
 
 
 def euler_angles(w, x, y, z):

@@ -111,13 +111,14 @@ def save_summary(output, summary):
 def main():
     t3_dir = Path(sys.argv[1])
     sys.path.insert(0, str(t3_dir))
+    from demo import simulator_directory
+
     parser = argparse.ArgumentParser(
         prog='bash T3/evaluate_night.sh',
         description='Compare completed T3 training runs on the same public MuJoCo setup.',
     )
     parser.add_argument('roots', metavar='RUN_OR_PARENT', type=Path, nargs='+')
-    parser.add_argument('--launcher', type=Path, default=t3_dir /
-                        'go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a/run_local.py')
+    parser.add_argument('--launcher', type=Path, default=simulator_directory() / 'run_local.py')
     parser.add_argument('--sim-image', default='robohack-t2-sim-source:local', help='local Simulator image')
     parser.add_argument('--speed', type=float, default=0.6, help='same forward command for every candidate (default 0.6)')
     parser.add_argument('--count', type=int, default=10, help='episodes per candidate (default 10)')

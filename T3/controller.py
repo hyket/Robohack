@@ -17,14 +17,22 @@ MAX_HEADING_GAIN = 5.0  # s^-1
 MAX_HEADING_YAW_RATE = 0.3  # rad/s
 
 
+def bounded_setting(name, default, minimum, maximum):
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except ValueError as error:
+        raise ValueError(f"{name} must be numeric") from error
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum:g} and {maximum:g}")
+    return value
+
+
 class Controller:
     def __init__(self, home_angles):
-        try:
-            self.heading_gain = float(os.environ.get("T3_HEADING_GAIN", "0"))
-        except ValueError as error:
-            raise ValueError("T3_HEADING_GAIN must be numeric") from error
-        if not 0 <= self.heading_gain <= MAX_HEADING_GAIN:
-            raise ValueError(f"T3_HEADING_GAIN must be a number between 0 and {MAX_HEADING_GAIN:g}")
+        self.heading_gain = bounded_setting("T3_HEADING_GAIN", 0, 0, MAX_HEADING_GAIN)
+        self.forward_boost = bounded_setting("T3_FORWARD_BOOST_MPS", 0, 0, 0.6)
+        self.start_ramp_ns = round(bounded_setting("T3_START_RAMP_S", 0, 0, 2) * 1e9)
+        self.lateral_bias = bounded_setting("T3_LATERAL_BIAS_MPS", 0, -0.08, 0.08)
         self.home_angles = np.asarray(home_angles)
         self.policy = WalkTheseWays()
         self.reset()
@@ -34,6 +42,7 @@ class Controller:
         self.next_inference_ns = None
         self.target = self.home_angles
         self.heading_reference = None
+        self.forward_start_ns = None
 
     def _hold_heading(self, quaternion_wxyz, velocity):
         vx, vy, yaw_rate = velocity
@@ -53,11 +62,35 @@ class Controller:
         correction = min(max(self.heading_gain * error, -MAX_HEADING_YAW_RATE), MAX_HEADING_YAW_RATE)
         return vx, vy, correction
 
+    def _shape_forward(self, now_ns, velocity):
+        vx, _, yaw_rate = velocity
+        if self.forward_start_ns is None:
+            self.forward_start_ns = now_ns
+        blend = min(max((vx - 0.4) / 0.2, 0.0), 1.0)
+        if not blend:
+            return velocity
+
+        target = vx + blend * self.forward_boost
+        fraction = 1.0
+        if self.start_ramp_ns:
+            fraction = min(max((now_ns - self.forward_start_ns) / self.start_ramp_ns, 0.0), 1.0)
+        initial = min(0.2, target)
+        ramped = initial + (target - initial) * fraction
+        shaped = vx + (ramped - vx) * blend
+        lateral = self.lateral_bias * blend * shaped / (0.6 + self.forward_boost)
+        return shaped, lateral, yaw_rate
+
     def command(self, now_ns, observation, velocity):
         """Return joint positions and PD gains for /lowcmd_bare in Unitree order."""
         kp, kd = POLICY_KP, POLICY_KD
+        forward = velocity[0] > 0 and velocity[1] == 0 and velocity[2] == 0
         if self.heading_gain:
             velocity = self._hold_heading(observation[0], velocity)
+        if forward:
+            if self.forward_boost or self.start_ramp_ns or self.lateral_bias:
+                velocity = self._shape_forward(now_ns, velocity)
+        else:
+            self.forward_start_ns = None
         if not any(velocity):
             if self.next_inference_ns is not None:
                 self.reset()
