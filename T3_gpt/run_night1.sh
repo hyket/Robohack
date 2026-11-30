@@ -3,12 +3,14 @@
 # One command, no manual steps. Run from anywhere:
 #   bash T3_gpt/run_night1.sh
 #
-# Requirements:
-#   - MuJoCo 3.3.7 + pinned public simulator next to T3 (same env that ran the matrix);
-#     if collect/screen must use a different interpreter than training, set T3_NATIVE_PYTHON.
-#   - PyTorch with CUDA for training (run.sh honours T3_GPT_PYTHON).
-#   - T3_gpt/data/v0-ppo-control-200.npz, OR the weights reachable at
-#     output/t3-training/model-catalog/weights/, OR pass the path as $1.
+# Self-bootstrapping:
+#   - native venv (numpy + mujoco 3.3.7) at ~/.cache/robohack-t3/native-venv
+#   - train venv (torch CUDA + numpy) at ~/.cache/robohack-t3/venv (run.sh default)
+#   - pinned public simulator cloned to output/simulator/ when missing
+# Override interpreters with T3_NATIVE_PYTHON / T3_GPT_PYTHON if you already have envs.
+#
+# Baseline weights: T3_gpt/data/v0-ppo-control-200.npz (shipped in the repo),
+# or output/t3-training/model-catalog/weights/, or pass a path as $1.
 #
 # Stages (each failure is recorded, the rest still runs):
 #   data       collect paired demonstrations (skipped if dataset already exists)
@@ -26,9 +28,69 @@ cd -- "$repo"
 die() { printf 'night1: %s\n' "$*" >&2; exit 1; }
 [[ -f T3_gpt/train.py && -f T3_gpt/screen.py && -f T3_gpt/collect.py ]] || die 'run from a repo checkout with T3_gpt/'
 
-# Native-MuJoCo interpreter (collect + screen + stress). Training uses run.sh's own logic.
-native_python=${T3_NATIVE_PYTHON:-${T3_GPT_PYTHON:-python3}}
-command -v "$native_python" >/dev/null || [[ -x "$native_python" ]] || die "native python not found: $native_python"
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/robohack-t3"
+
+# --- ensure a venv has the given importable modules; create venv + pip install if needed.
+# usage: ensure_env <venv_dir> <out_var> <module> [pip spec...]
+ensure_env() {
+    local venv="$1" outvar="$2" module="$3"; shift 3
+    local py="$venv/bin/python"
+    if [[ ! -x "$py" ]]; then
+        printf 'night1: creating venv %s\n' "$venv"
+        python3 -m venv "$venv" || die "cannot create venv $venv (is python3-venv installed?)"
+    fi
+    if ! "$py" -c "import $module" >/dev/null 2>&1; then
+        printf 'night1: installing into %s: %s\n' "$venv" "$*"
+        "$py" -m pip install --disable-pip-version-check --quiet "$@" \
+            || die "pip install failed in $venv; check network or set the *_PYTHON override"
+        "$py" -c "import $module" || die "module $module still missing in $venv after install"
+    fi
+    printf -v "$outvar" '%s' "$py"
+}
+
+# --- native interpreter: numpy + mujoco 3.3.7 (collect, screen, stress).
+if [[ -n "${T3_NATIVE_PYTHON:-}" ]]; then
+    native_python="$T3_NATIVE_PYTHON"
+    "$native_python" -c 'import numpy, mujoco' || die 'T3_NATIVE_PYTHON lacks numpy/mujoco'
+else
+    ensure_env "$cache_root/native-venv" native_python mujoco 'numpy==1.26.4' 'mujoco==3.3.7'
+fi
+
+# --- training interpreter: numpy + torch (CUDA on the 3060).
+if [[ -n "${T3_GPT_PYTHON:-}" ]]; then
+    train_python="$T3_GPT_PYTHON"
+    "$train_python" -c 'import numpy, torch' || die 'T3_GPT_PYTHON lacks numpy/torch'
+else
+    ensure_env "$cache_root/venv" train_python numpy 'numpy==1.26.4'
+    if ! "$train_python" -c 'import torch' >/dev/null 2>&1; then
+        printf 'night1: installing torch CUDA build (big download, few minutes)\n'
+        "$train_python" -m pip install --disable-pip-version-check --quiet torch \
+            --index-url https://download.pytorch.org/whl/cu124 \
+            || die 'torch install failed; install torch manually or set T3_GPT_PYTHON'
+    fi
+fi
+export T3_GPT_PYTHON="$train_python"
+printf 'night1: native=%s train=%s\n' "$native_python" "$train_python" | tee /dev/stderr
+"$train_python" - <<'PY'
+import torch
+print(f'night1: torch {torch.__version__} cuda_available={torch.cuda.is_available()}')
+if not torch.cuda.is_available():
+    print('night1: WARNING no CUDA, training falls back to CPU (slow); check WSL GPU / driver')
+PY
+
+# --- pinned public simulator (scene.xml + bridge), cloned when missing.
+sim_name='go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a'
+sim_dir="output/simulator/$sim_name"
+if [[ ! -f "$sim_dir/models/mujoco/unitree_go1/scene.xml" && ! -f "T3/$sim_name/models/mujoco/unitree_go1/scene.xml" ]]; then
+    printf 'night1: fetching pinned simulator into %s\n' "$sim_dir"
+    mkdir -p output/simulator
+    git clone --quiet https://github.com/Urika000/go1-simulator-public.git "$sim_dir" \
+        || die 'simulator clone failed; unpack it manually into output/simulator/'
+    git -C "$sim_dir" checkout --quiet 3473f086fd8a111592b4b9d822500c79f20c811a \
+        || die 'simulator pinned commit checkout failed'
+fi
+[[ -f "$sim_dir/models/mujoco/unitree_go1/scene.xml" || -f "T3/$sim_name/models/mujoco/unitree_go1/scene.xml" ]] \
+    || die 'simulator scene.xml not found'
 
 # Baseline weights: explicit arg > suite data dir > model catalog.
 baseline=${1:-}
