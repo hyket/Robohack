@@ -12,7 +12,7 @@
 # iterations (10-15 band). Each run gets its own output subdir + experiment.txt.
 #
 # Usage (WSL Ubuntu 20.04 / RTX 3060, prepared Isaac Gym cache, v0 .pt checkpoint):
-#   bash T3/train_matrix_design.sh --checkpoint PATH/ac_weights_000200.pt \
+#   bash T3/legacy/train_matrix_design.sh --checkpoint PATH/ac_weights_000200.pt \
 #        [--variants D1,D2,...] [--iterations N] [--envs N] [--isaac-gym PATH] \
 #        [--cache PATH] [--output PATH] [--wandb] [--dry-run] [extra train.sh flags]
 #
@@ -38,7 +38,7 @@ extra=()
 
 usage() {
     cat <<'EOF'
-Usage: bash T3/train_matrix_design.sh [options]
+Usage: bash T3/legacy/train_matrix_design.sh [options]
 
   --checkpoint PT     starting v0 ac_weights checkpoint (REQUIRED; SHA-256 verified
                       against v0-ppo-control-200, same anchor as pilot v2)

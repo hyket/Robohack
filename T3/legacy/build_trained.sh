@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { printf 'Usage: bash T3/build_trained.sh RUN_DIR [IMAGE_TAG] [--no-shaping]\n'; }
+usage() { printf 'Usage: bash T3/legacy/build_trained.sh RUN_DIR [IMAGE_TAG] [--no-shaping]\n'; }
 die() { printf 'T3 build: %s\n' "$*" >&2; exit 1; }
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then

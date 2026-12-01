@@ -9,7 +9,7 @@
 # saved EVERY iteration, isolated Isaac eval every 5. Default 12 PPO iterations.
 #
 # Usage (WSL Ubuntu 20.04 / RTX 3060, prepared Isaac Gym cache, v0 .pt checkpoint):
-#   bash T3/train_matrix_knobs.sh --checkpoint PATH/ac_weights_000200.pt \
+#   bash T3/legacy/train_matrix_knobs.sh --checkpoint PATH/ac_weights_000200.pt \
 #        [--variants K1,K2,...] [--iterations N] [--envs N] [--isaac-gym PATH] \
 #        [--cache PATH] [--output PATH] [--wandb] [--dry-run] [extra train.sh flags]
 set -euo pipefail
@@ -30,7 +30,7 @@ extra=()
 
 usage() {
     cat <<'EOF'
-Usage: bash T3/train_matrix_knobs.sh [options]
+Usage: bash T3/legacy/train_matrix_knobs.sh [options]
 
   --checkpoint PT     starting v0 ac_weights checkpoint (REQUIRED; SHA-256 verified
                       against v0-ppo-control-200, same anchor as pilot v2)
@@ -210,5 +210,5 @@ if "$dry_run"; then
     exit 0
 fi
 printf '\nKnob-matrix batch done: %s complete, %s failed. Results: %s\n' "$completed" "$failed" "$output"
-printf 'Next: bash T3/screen_matrix.py --batch %s (MuJoCo screening at it2/it4/final).\n' "$output"
+printf 'Next: bash T3/legacy/screen_matrix.py --batch %s (MuJoCo screening at it2/it4/final).\n' "$output"
 ((failed == 0)) || exit 1

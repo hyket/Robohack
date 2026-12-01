@@ -140,7 +140,7 @@ def main():
     from demo import simulator_directory
 
     parser = argparse.ArgumentParser(
-        prog='bash T3/evaluate_night.sh',
+        prog='bash T3/legacy/evaluate_night.sh',
         description='Compare completed T3 training runs on the same public MuJoCo setup.',
     )
     parser.add_argument('roots', metavar='RUN_OR_PARENT', type=Path, nargs='+')

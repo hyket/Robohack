@@ -3,7 +3,7 @@ set -euo pipefail
 
 # This script can be placed in Robohack or in Robohack/T3_gpt.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-if [[ -f "$here/T3/run_matrix.sh" ]]; then
+if [[ -f "$here/T3/legacy/run_matrix.sh" ]]; then
     repo="$here"
 else
     repo=$(cd -- "$here/.." && pwd)
@@ -11,7 +11,7 @@ fi
 cd -- "$repo"
 
 die() { printf 'T3 batch: %s\n' "$*" >&2; exit 1; }
-[[ -f T3/run_matrix.sh ]] || die 'update branch T3 to get T3/run_matrix.sh'
+[[ -f T3/legacy/run_matrix.sh ]] || die 'update branch T3 to get T3/legacy/run_matrix.sh'
 [[ -f T3_gpt/run.sh && -f T3_gpt/train.py ]] || die 'extract the T3_gpt Windows bundle next to T3'
 [[ -s T3_gpt/data/demonstrations.npz && -s T3_gpt/data/v0-ppo-control-200.npz ]] ||
     die 'extract both NPZ files from the T3_gpt Windows bundle'
@@ -55,7 +55,7 @@ run_stage() {
 
 failed=0
 run_stage T3_gpt bash T3_gpt/run.sh --output "$batch/gpt" || failed=1
-run_stage PPO bash T3/run_matrix.sh --checkpoint "$checkpoint" --matrix both --iterations 12 \
+run_stage PPO bash T3/legacy/run_matrix.sh --checkpoint "$checkpoint" --matrix both --iterations 12 \
     --envs 1024 --output "$batch/ppo" --skip-screen --verbose || failed=1
 
 printf '\nEnd (UTC): %s\n' "$(date -u +%FT%TZ)" | tee -a "$log"

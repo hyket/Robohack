@@ -2,8 +2,8 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: bash T3/train_straight.sh [--wandb | --wandb-online] [--no-validation] [ITERATIONS [STRAIGHTNESS_WEIGHT]]\n'
-    printf 'Overnight: bash T3/train_straight.sh [--wandb | --wandb-online] --night-hours HOURS [--from-batch DIR] [ITERATIONS [STRAIGHTNESS_WEIGHT]]\n'
+    printf 'Usage: bash T3/legacy/train_straight.sh [--wandb | --wandb-online] [--no-validation] [ITERATIONS [STRAIGHTNESS_WEIGHT]]\n'
+    printf 'Overnight: bash T3/legacy/train_straight.sh [--wandb | --wandb-online] --night-hours HOURS [--from-batch DIR] [ITERATIONS [STRAIGHTNESS_WEIGHT]]\n'
     printf 'Defaults: up to 400 iterations per arm, straightness weight 0.5.\n'
     printf 'Use --no-validation to skip Isaac Gym validation and select a policy in MuJoCo.\n'
 }

@@ -20,7 +20,7 @@
 # the hard reference-KL gate bounds the total drift regardless of rate.
 #
 # Usage (WSL Ubuntu 20.04, RTX 3060, prepared Isaac Gym cache):
-#   bash T3/train_pilot_v2.sh [--checkpoint PATH] [--iterations N] [--envs N] [extra train.sh flags]
+#   bash T3/legacy/train_pilot_v2.sh [--checkpoint PATH] [--iterations N] [--envs N] [extra train.sh flags]
 # Default checkpoint: v0-ppo-control-200 (SHA-256 verified), same as pilot v1.
 # Training itself requires CUDA and cannot run on a CPU-only machine.
 set -euo pipefail
@@ -80,5 +80,5 @@ done
 
 printf '\nPilot v2 batch: %s\n' "$batch"
 printf 'On the evaluation host, prepare sim_image and build the v0 baseline with --no-shaping (see T3/EXPERIMENTS.md, pilot v2).\n'
-printf 'Next: bash T3/evaluate_night.sh %q --pilot-v2 --baseline-image go1-participant:v0-ppo-control-200-no-shaping --sim-image "$sim_image" --rank-by cross-track --speed 0.6 --count 10 --min-successes 10 --max-median-time 9\n' "$batch"
+printf 'Next: bash T3/legacy/evaluate_night.sh %q --pilot-v2 --baseline-image go1-participant:v0-ppo-control-200-no-shaping --sim-image "$sim_image" --rank-by cross-track --speed 0.6 --count 10 --min-successes 10 --max-median-time 9\n' "$batch"
 printf 'Then repeat the paired MuJoCo/ROS series at 0.1 / 0.2 / 0.4 / 0.6 m/s vs v0 (see T3/EXPERIMENTS.md, pilot v2).\n'

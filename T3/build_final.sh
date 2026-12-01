@@ -18,13 +18,13 @@ case "$variant" in
         weights=T3/checkpoints/v6-last-two-8.npz
         sha=52bbd083ff93672d11fd2bd9ed8d2fb9d9bd77041f738181203446d2648dee19
         boost=0.10
-        default_tag=go1-participant:t3-final-last-two-8
+        default_tag=t3:latest
         ;;
     ridge)
         weights=T3/checkpoints/v6-ridge-1.npz
         sha=6787a6030e3f0feb0ddb13a7ce72b5bcead526cfce6ed559dd392cc78548b054
         boost=0.06
-        default_tag=go1-participant:t3-final-ridge-1
+        default_tag=t3:ridge
         ;;
     *)
         usage >&2
@@ -78,7 +78,7 @@ cp -- "$repo/T3/checkpoints/LICENSE-walk-these-ways.txt" "$checkpoints/"
 
 {
     printf '# Происхождение весов T3 (финальный образ)\n\n'
-    printf 'Чемпион дистилляции: `%s` (SHA-256 `%s`), получен обучением с учителем\n' "$(basename "$weights")" "$sha"
+    printf 'Чемпион дистилляции B.R.U.T.: `%s` (SHA-256 `%s`), получен обучением с учителем\n' "$(basename "$weights")" "$sha"
     printf '(v0-ppo-control-200 + проверенный тюнинг контроллера) в публичном MuJoCo.\n'
     printf 'Базовая походка: Walk These Ways, [лицензия MIT](LICENSE-walk-these-ways.txt).\n\n'
     printf '## Тюнинг образа\n\n```text\nT3_FORWARD_BOOST_MPS=%s\nT3_START_RAMP_S=0.65\nT3_LATERAL_BIAS_MPS=0\nT3_HEADING_GAIN=2.4\n```\n\n' "$boost"

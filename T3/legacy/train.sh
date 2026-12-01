@@ -5,8 +5,8 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 revision=0e7236bdc81ce855cbe3d70345a7899452bdeb1c
 source_url=https://github.com/Improbable-AI/walk-these-ways.git
 baseline_hash=d1542b0b8c7b767753a286f1cbabe5b4dc86e67611fb95844e870b3c61f8869e
-patch="$repo/T3/training/walk-these-ways.patch"
-constraints="$repo/T3/training/constraints.txt"
+patch="$repo/T3/legacy/training/walk-these-ways.patch"
+constraints="$repo/T3/legacy/training/constraints.txt"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/robohack-t3"
 output="$repo/output/t3-training"
 isaac_input=
@@ -43,7 +43,7 @@ verbose=false
 
 usage() {
     cat <<'EOF'
-Usage: bash T3/train.sh [options]
+Usage: bash T3/legacy/train.sh [options]
 
   --isaac-gym PATH    NVIDIA Isaac Gym Preview 4 tar.gz or extracted isaacgym directory
                       (needed once per cache directory)
