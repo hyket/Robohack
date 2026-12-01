@@ -30,14 +30,40 @@ die() { printf 'night1: %s\n' "$*" >&2; exit 1; }
 
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/robohack-t3"
 
+# --- pick a python for new venvs: newest around, but >=3.9 (mujoco 3.3.7 floor).
+# Ubuntu 20.04 ships 3.8; numpy>=1.26 and mujoco wheels need 3.9+.
+pick_python() {
+    local best='' best_ver='' cand ver
+    for cand in python3.13 python3.12 python3.11 python3.10 python3.9 python3; do
+        command -v "$cand" >/dev/null 2>&1 || continue
+        ver=$("$cand" -c 'import sys; print("%d%02d" % sys.version_info[:2])' 2>/dev/null) || continue
+        [[ "$ver" -ge 309 ]] || continue
+        if [[ -z "$best_ver" || "$ver" -gt "$best_ver" ]]; then best="$cand"; best_ver="$ver"; fi
+    done
+    printf '%s' "$best"
+}
+
+venv_python=$(pick_python)
+[[ -n "$venv_python" ]] || die 'no python >= 3.9 found; in WSL run: sudo apt update && sudo apt install -y python3.11 python3.11-venv, then rerun'
+printf 'night1: venv base python: %s (%s)\n' "$venv_python" "$("$venv_python" --version 2>&1)"
+
 # --- ensure a venv has the given importable modules; create venv + pip install if needed.
 # usage: ensure_env <venv_dir> <out_var> <module> [pip spec...]
 ensure_env() {
     local venv="$1" outvar="$2" module="$3"; shift 3
     local py="$venv/bin/python"
+    if [[ -x "$py" ]]; then
+        local ver
+        ver=$("$py" -c 'import sys; print("%d%02d" % sys.version_info[:2])' 2>/dev/null || echo 0)
+        if [[ "$ver" -lt 309 ]]; then
+            printf 'night1: venv %s has python < 3.9, recreating\n' "$venv"
+            rm -rf -- "$venv"
+            py="$venv/bin/python"
+        fi
+    fi
     if [[ ! -x "$py" ]]; then
         printf 'night1: creating venv %s\n' "$venv"
-        python3 -m venv "$venv" || die "cannot create venv $venv (is python3-venv installed?)"
+        "$venv_python" -m venv "$venv" || die "cannot create venv $venv (venv module missing? sudo apt install ${venv_python}-venv)"
     fi
     if ! "$py" -c "import $module" >/dev/null 2>&1; then
         printf 'night1: installing into %s: %s\n' "$venv" "$*"
@@ -49,11 +75,14 @@ ensure_env() {
 }
 
 # --- native interpreter: numpy + mujoco 3.3.7 (collect, screen, stress).
+# numpy pin depends on the venv python: 1.26.4 wheels stop at cp312.
+base_ver=$("$venv_python" -c 'import sys; print("%d%02d" % sys.version_info[:2])')
+if [[ "$base_ver" -ge 313 ]]; then numpy_pin='numpy==2.1.3'; else numpy_pin='numpy==1.26.4'; fi
 if [[ -n "${T3_NATIVE_PYTHON:-}" ]]; then
     native_python="$T3_NATIVE_PYTHON"
     "$native_python" -c 'import numpy, mujoco' || die 'T3_NATIVE_PYTHON lacks numpy/mujoco'
 else
-    ensure_env "$cache_root/native-venv" native_python mujoco 'numpy==1.26.4' 'mujoco==3.3.7'
+    ensure_env "$cache_root/native-venv" native_python mujoco "$numpy_pin" 'mujoco==3.3.7'
 fi
 
 # --- training interpreter: numpy + torch (CUDA on the 3060).
@@ -61,7 +90,7 @@ if [[ -n "${T3_GPT_PYTHON:-}" ]]; then
     train_python="$T3_GPT_PYTHON"
     "$train_python" -c 'import numpy, torch' || die 'T3_GPT_PYTHON lacks numpy/torch'
 else
-    ensure_env "$cache_root/venv" train_python numpy 'numpy==1.26.4'
+    ensure_env "$cache_root/venv" train_python numpy "$numpy_pin"
     if ! "$train_python" -c 'import torch' >/dev/null 2>&1; then
         printf 'night1: installing torch CUDA build (big download, few minutes)\n'
         "$train_python" -m pip install --disable-pip-version-check --quiet torch \
