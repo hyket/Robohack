@@ -1,8 +1,8 @@
 # Robohack
 
 Robohack is the Participant container for the Unitree Go1 simulator hackathon. The
-current implementation covers the T1 admission ping, T3 walking, and T5 navigation.
-See the [technical stack](Docs/STACK.md).
+current implementation covers the T1 admission ping, T3 walking, T4 odometry, and
+T5 navigation. See the [architecture](architecture.md).
 
 - Read the relevant [hackathon requirements](Docs/HACKATHON.md) before changing the
   container, entrypoint, or simulator interfaces.

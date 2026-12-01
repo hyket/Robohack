@@ -48,10 +48,10 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
   bool isSweepClear(const Pose & from, const Pose & to)
   {
     const double heading_change = angleDifference(to.theta, from.theta);
-    // Bound the motion of the footprint edge as well as that of its center.
-    const double edge_travel = std::hypot(to.x - from.x, to.y - from.y) +
+    // Sample rotation as well as translation when checking the footprint.
+    const double travel_estimate = std::hypot(to.x - from.x, to.y - from.y) +
       0.44 * std::abs(heading_change);
-    const int steps = std::max(1, static_cast<int>(std::ceil(edge_travel / 0.0125)));
+    const int steps = std::max(1, static_cast<int>(std::ceil(travel_estimate / 0.0125)));
     for (int i = 0; i <= steps; ++i) {
       const double fraction = static_cast<double>(i) / steps;
       Pose sample;
@@ -71,10 +71,11 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
   {
     double margin = 0.0;
     for (double offset : {0.025, 0.05, 0.075}) {
+      const double yaw_offset = offset / 0.44;
       Pose left_yaw = pose;
       Pose right_yaw = pose;
-      left_yaw.theta += offset / 0.44;
-      right_yaw.theta -= offset / 0.44;
+      left_yaw.theta += yaw_offset;
+      right_yaw.theta -= yaw_offset;
       if (!collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, 0, offset), false) ||
         !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, 0, -offset), false) ||
         !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, offset, 0), false) ||
@@ -185,30 +186,34 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
     const double dy = target.y - current.y;
     const double distance = std::hypot(dx, dy);
     const double error = angleDifference(target.theta, current.theta);
+    const bool translate = distance > 0.018;
+    const bool rotate = std::abs(error) > 0.035;
+    if (!translate && !rotate) {
+      ++next_;
+      stopRobot();
+      return next_ == waypoints_.size() ? Status::SUCCEEDED : Status::RUNNING;
+    }
+
+    Pose sweep_target = target;
+    if (!translate) {
+      sweep_target.x = current.x;
+      sweep_target.y = current.y;
+    }
+    if (!isSweepClear(current, sweep_target)) {
+      stopRobot();
+      return Status::FAILED;
+    }
+
     geometry_msgs::msg::Twist command;
-    if (distance > 0.018) {
-      if (!isSweepClear(current, target)) {
-        stopRobot();
-        return Status::FAILED;
-      }
+    if (translate) {
       const double speed = std::clamp(distance, 0.025, 0.065);
       const double gain = speed / distance;
       // Track both position and heading along the same interpolated sweep we tested.
       command.linear.x = gain * (dx * std::cos(current.theta) + dy * std::sin(current.theta));
       command.linear.y = gain * (-dx * std::sin(current.theta) + dy * std::cos(current.theta));
       command.angular.z = std::clamp(gain * error, -0.24, 0.24);
-    } else if (std::abs(error) > 0.035) {
-      Pose turn = current;
-      turn.theta = target.theta;
-      if (!isSweepClear(current, turn)) {
-        stopRobot();
-        return Status::FAILED;
-      }
-      command.angular.z = std::copysign(std::clamp(std::abs(error), 0.08, 0.24), error);
     } else {
-      ++next_;
-      stopRobot();
-      return next_ == waypoints_.size() ? Status::SUCCEEDED : Status::RUNNING;
+      command.angular.z = std::copysign(std::clamp(std::abs(error), 0.08, 0.24), error);
     }
     vel_pub_->publish(command);
     return Status::RUNNING;

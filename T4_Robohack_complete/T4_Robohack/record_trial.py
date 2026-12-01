@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
 from nav_msgs.msg import Odometry
@@ -75,30 +76,34 @@ def main():
                     cmd.linear.x=v; cmd.angular.z=w; finished=False; break
             pub.publish(cmd); last_command=now
             if finished: success=True; break
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         print('Interrupted; partial CSV files retained')
     finally:
         for _ in range(5):
+            if not rclpy.ok():
+                break
             pub.publish(Twist()); rclpy.spin_once(n,timeout_sec=.02)
         for f in files:f.close()
         n.destroy_node(); rclpy.try_shutdown()
-    if success:
-        import numpy as np
-        estimate,truth,transforms=load(destination/'odom.csv'),load(destination/'truth.csv'),load(destination/'tf.csv')
-        report=evaluate(truth,estimate,started+moving_end+5.)
-        report['nominal_side_m']=args.side
-        report['commanded_duration_s']=sum(x[0] for x in phases)
-        common,ei,ti=np.intersect1d(estimate[:,0],transforms[:,0],return_indices=True)
-        report['tf_mean_hz']=float((len(transforms)-1)/(transforms[-1,0]-transforms[0,0]))
-        report['tf_max_gap_s']=float(np.max(np.diff(transforms[:,0])))
-        report['tf_gaps_over_50ms']=int(np.sum(np.diff(transforms[:,0])>.050001))
-        lo=max(estimate[0,0],transforms[0,0]); hi=min(estimate[-1,0],transforms[-1,0])
-        expected=int(np.sum((estimate[:,0]>=lo)&(estimate[:,0]<=hi)))
-        report['matching_tf_fraction']=len(common)/expected if expected else None
-        report['tf_pose_matches']=bool(len(common)>0 and np.allclose(estimate[ei,1:],transforms[ti,1:],atol=1e-8))
-        report['frame_errors']=frame_errors[0]
-        report['note']='Local estimate only. Official Judge and hidden scenarios were not run.'
-        (destination/'metrics.json').write_text(json.dumps(report,indent=2)+'\n')
-        print(json.dumps(report,indent=2))
+    if not success:
+        return 130
+    import numpy as np
+    estimate,truth,transforms=load(destination/'odom.csv'),load(destination/'truth.csv'),load(destination/'tf.csv')
+    report=evaluate(truth,estimate,started+moving_end+5.)
+    report['nominal_side_m']=args.side
+    report['commanded_duration_s']=sum(x[0] for x in phases)
+    common,ei,ti=np.intersect1d(estimate[:,0],transforms[:,0],return_indices=True)
+    report['tf_mean_hz']=float((len(transforms)-1)/(transforms[-1,0]-transforms[0,0]))
+    report['tf_max_gap_s']=float(np.max(np.diff(transforms[:,0])))
+    report['tf_gaps_over_50ms']=int(np.sum(np.diff(transforms[:,0])>.050001))
+    lo=max(estimate[0,0],transforms[0,0]); hi=min(estimate[-1,0],transforms[-1,0])
+    expected=int(np.sum((estimate[:,0]>=lo)&(estimate[:,0]<=hi)))
+    report['matching_tf_fraction']=len(common)/expected if expected else None
+    report['tf_pose_matches']=bool(len(common)>0 and np.allclose(estimate[ei,1:],transforms[ti,1:],atol=1e-8))
+    report['frame_errors']=frame_errors[0]
+    report['note']='Local estimate only. Official Judge and hidden scenarios were not run.'
+    (destination/'metrics.json').write_text(json.dumps(report,indent=2)+'\n')
+    print(json.dumps(report,indent=2))
 
-if __name__=='__main__': main()
+if __name__ == '__main__':
+    raise SystemExit(main())

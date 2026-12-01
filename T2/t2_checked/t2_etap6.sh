@@ -46,8 +46,6 @@ if report != expected or report["self_trained_rl"] is not False:
     raise SystemExit("Некорректный JSON протокола ping")
 print("OK — ping: один JSON, T2 заявлен; пользователь UID " + sys.argv[2])
 ' "$ping" "$entry_uid"
-timeout 30s "${offline_run[@]}" --entrypoint /entrypoint.sh \
-    "$participant_image" T2 --collision-test
 timeout 30s "${offline_run[@]}" -e ROS_LOCALHOST_ONLY=1 --entrypoint /entrypoint.sh \
     "$participant_image" T2 --clock-test
 

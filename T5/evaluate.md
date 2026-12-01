@@ -11,13 +11,10 @@
 
 ## Запуск
 
-На Linux-хосте с Docker и уже загруженными образами задайте абсолютные пути к двум репозиториям. Для каждого эпизода запускаются новые контейнеры с исходным стартом `(0, 0, 0)`.
+На Linux-хосте задайте `SIM_ROOT`, `SIM_IMAGE` и `PART_IMAGE` по [корневой инструкции](../README.md#публичный-симулятор). Начните из корня Robohack. Для каждого эпизода запускаются новые контейнеры с исходным стартом `(0, 0, 0)`.
 
 ```bash
-SIM_ROOT=/absolute/path/to/go1-simulator-public
-ROBOHACK_ROOT=/absolute/path/to/Robohack
-SIM_IMAGE=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
-PART_IMAGE=go1-participant:t5
+ROBOHACK_ROOT="$PWD"
 DOMAIN=151
 WIDTH=1.0
 GOAL_Y=0.0
@@ -39,8 +36,7 @@ docker compose -p robohack-t5-eval -f docker-compose.yml -f docker-compose.headl
   run --rm --no-deps --pull never -d --name "$SIM" \
   -v "$OBSERVER_DIR/libt5_contact_observer.so:/t5-observer/libt5_contact_observer.so:ro" \
   -v "$OBSERVER_DIR/$WORLD.world:$WORLD_DIR/$WORLD.world:ro" \
-  -v "$ROBOHACK_ROOT/T5/evaluate.py:/tmp/t5-judge/evaluate.py:ro" \
-  -v "$ROBOHACK_ROOT/T5/contact_journal.py:/tmp/t5-judge/contact_journal.py:ro" course \
+  -v "$ROBOHACK_ROOT/T5:/tmp/t5-judge:ro" course \
   ros2 launch go1_simulation scenario.launch.py scenario:=course width:="$WIDTH" \
   gui:=false lockstep:=true cameras:=true auto_goal:=false
 

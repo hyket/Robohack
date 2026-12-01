@@ -25,7 +25,7 @@ docker buildx build --platform linux/amd64 --load -t "$image" \
 image_details=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' "$image")
 [[ "$image_details" == 'linux/amd64 participant' ]] || die "unexpected image platform or user: $image_details"
 
-expected=$(printf '{"protocol_version":"1.0","supported_tasks":["T3","T5"],"self_trained_rl":%s,"preferred_speed_mps":0.6}' "$trained")
+expected=$(printf '{"protocol_version":"1.0","supported_tasks":["T3","T4","T5"],"self_trained_rl":%s,"preferred_speed_mps":0.6}' "$trained")
 SECONDS=0
 ping=$(docker run --rm --pull never --platform linux/amd64 --network none \
     --cap-drop ALL --security-opt no-new-privileges --entrypoint /entrypoint.sh "$image" ping)

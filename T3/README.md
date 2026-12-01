@@ -13,7 +13,7 @@ bash T3/build_final.sh v0       # образ t3:v0, эталон v0-ppo-control-
 bash T3/build_final.sh stock    # образ t3:stock, исходные Walk These Ways
 ```
 
-Все варианты собираются из корневого Dockerfile с режимами T3 и T5. Dockerfile сверяет SHA-256 выбранных весов и сохраняет их настройки в образе. Скрипт проверяет платформу, пользователя и ответ `ping` без сети за 10 секунд. У дообученных вариантов `self_trained_rl: true`, у `stock` — `false`. Для B.R.U.T. заданы `T3_FORWARD_BOOST_MPS=0.10`, `T3_START_RAMP_S=0.65`, `T3_LATERAL_BIAS_MPS=0` и `T3_HEADING_GAIN=2.4`.
+Все варианты собираются из корневого Dockerfile с режимами T3, T4 и T5. Dockerfile сверяет SHA-256 выбранных весов и сохраняет их настройки в образе. Скрипт проверяет платформу, пользователя и ответ `ping` без сети за 10 секунд. У дообученных вариантов `self_trained_rl: true`, у `stock` — `false`. Для B.R.U.T. заданы `T3_FORWARD_BOOST_MPS=0.10`, `T3_START_RAMP_S=0.65`, `T3_LATERAL_BIAS_MPS=0` и `T3_HEADING_GAIN=2.4`.
 
 Финальный confirm (3 holdout-сценария × 6 скоростей + профиль, 21 прогон): падений 0, safety-отклонений 0, время 3 м на 0,6 м/с — 5,14–5,24 с, худший снос 0,453 м (у `v0` — 0,742). [Журнал, разделы 13–16](EXPERIMENT_LOG.md) · [Карточки v6](MODELS.md#v6-last-two-8) · [Разбор метода](../Docs/T3-HANDBOOK.html#distill)
 
@@ -56,12 +56,10 @@ PYTHONPATH=T2/t2_checked python3 T3/test_controller.py -v
 
 ### Публичный симулятор
 
-Подготовьте исходники закреплённой версии в `output/simulator/` по [инструкции в справочнике](../Docs/T3-HANDBOOK.html#evaluate). Для одного эпизода выполните команды из корня репозитория.
+Подготовьте `SIM_ROOT` и `SIM_IMAGE` по [корневой инструкции](../README.md#публичный-симулятор). Для одного эпизода выполните команды из корня репозитория.
 
 ```bash
-sim_dir="$PWD/output/simulator/go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a"
-sim_image=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
-python3 T3/demo.py series "$sim_dir/run_local.py" --sim-image "$sim_image" \
+python3 T3/demo.py series "$SIM_ROOT/run_local.py" --sim-image "$SIM_IMAGE" \
   --participant-image t3:latest --speed 0.6 --count 1 \
   --output output/t3-training/brut-check-$(date +%s)
 ```
@@ -73,6 +71,7 @@ python3 T3/demo.py series "$sim_dir/run_local.py" --sim-image "$sim_image" \
 ```bash
 MUJOCO_GL=egl T3_FORWARD_BOOST_MPS=0.10 T3_LATERAL_BIAS_MPS=0 \
   python3 T3/stress_native.py \
+  --manifest T3/stress_cases.json \
   --weights T3/checkpoints/v6-last-two-8.npz --tuning validated \
   --output output/t3-training/brut-stress-$(date +%s)
 ```

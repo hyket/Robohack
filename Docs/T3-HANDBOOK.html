@@ -565,7 +565,7 @@ docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' go1-p
 time docker run --rm --pull never --platform linux/amd64 --network none \
   --cap-drop ALL --security-opt no-new-privileges \
   --entrypoint /entrypoint.sh go1-participant:t3 ping</code></pre></figure>
-        <p>Ожидайте <code>linux/amd64 participant</code> и JSON с <code>protocol_version:"1.0"</code>, <code>supported_tasks:["T3","T5"]</code>, <code>self_trained_rl:false</code>, <code>preferred_speed_mps:0.6</code>. Команда должна завершиться с кодом 0 за 10 с или быстрее. Протокол допуска T1 проверяет запуск без сети. В рабочем сценарии T3 контейнеры обмениваются данными по ROS 2 в локальной сети запуска. <a href="../README.md#сборка-и-проверка">Корневая проверка</a> · <a href="../entrypoint.sh">Режимы Participant</a></p>
+        <p>Ожидайте <code>linux/amd64 participant</code> и JSON с <code>protocol_version:"1.0"</code>, <code>supported_tasks:["T3","T4","T5"]</code>, <code>self_trained_rl:false</code>, <code>preferred_speed_mps:0.6</code>. Команда должна завершиться с кодом 0 за 10 с или быстрее. Протокол допуска T1 проверяет запуск без сети. В рабочем сценарии T3 контейнеры обмениваются данными по ROS 2 в локальной сети запуска. <a href="../README.md#сборка-и-проверка">Корневая проверка</a> · <a href="../entrypoint.sh">Режимы Participant</a></p>
         <h3>Записать эпизод и посчитать метрики</h3>
         <figure class="terminal"><figcaption>Один пробный эпизод · для зачётной серии замените 1 на 10</figcaption><pre tabindex="0"><code>trace_dir=$(mktemp -d /tmp/t3-stock.XXXXXX)
 printf 'Trace directory: %s\n' "$trace_dir"

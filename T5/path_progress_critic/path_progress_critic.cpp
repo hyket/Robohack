@@ -59,28 +59,7 @@ public:
 
     start_progress_ = projectAlongPath(pose, 0.0, length);
     if (length - start_progress_ > 0.08) {
-      const auto near = pointAt(start_progress_);
-      const auto ahead = pointAt(std::min(length, start_progress_ + 0.35));
-      path_heading_ = std::atan2(ahead.y - near.y, ahead.x - near.x);
-      alignment_enabled_ = true;
-      for (double offset : {0.40, 0.65}) {
-        const double station = start_progress_ + offset;
-        if (station + 0.12 > length) {
-          break;
-        }
-        const auto before = pointAt(station - 0.12);
-        const auto after = pointAt(station + 0.12);
-        const double dx = after.x - before.x;
-        const double dy = after.y - before.y;
-        const double chord = std::hypot(dx, dy);
-        // A projection across a corner would penalize the approach to the turn.
-        if (chord < 0.16 ||
-          dx * std::cos(path_heading_) + dy * std::sin(path_heading_) < 0.87 * chord)
-        {
-          break;
-        }
-        previews_.push_back({pointAt(station), {dx / chord, dy / chord}});
-      }
+      prepareAlignment(length);
     }
     if (clearance_weight_ > 0.0 && !segments_.empty()) {
       refreshClearance();
@@ -100,10 +79,10 @@ public:
     const double target = start_progress_ + progress_budget_;
     const auto & end = trajectory.poses.back();
     const double reached = projectAlongPath(end, start_progress_, target);
-    const double heading_error = std::abs(std::remainder(
-      end.theta - path_heading_, 2.0 * M_PI));
-    const double heading_cost = alignment_enabled_ ? 0.12 * heading_error : 0.0;
-    double cost = std::max(0.0, target - reached) + heading_cost;
+    double cost = std::max(0.0, target - reached);
+    if (alignment_enabled_) {
+      cost += 0.12 * std::abs(std::remainder(end.theta - path_heading_, 2.0 * M_PI));
+    }
     if (clearance_weight_ > 0.0) {
       const auto & mid = trajectory.poses[trajectory.poses.size() / 2];
       cost += clearance_weight_ * trajectoryShortfall(
@@ -122,6 +101,33 @@ private:
     double start_distance;
     double length;
   };
+
+  void prepareAlignment(double path_length)
+  {
+    const auto near = pointAt(start_progress_);
+    const auto ahead = pointAt(std::min(path_length, start_progress_ + 0.35));
+    path_heading_ = std::atan2(ahead.y - near.y, ahead.x - near.x);
+    alignment_enabled_ = true;
+
+    for (double offset : {0.40, 0.65}) {
+      const double station = start_progress_ + offset;
+      if (station + 0.12 > path_length) {
+        break;
+      }
+      const auto before = pointAt(station - 0.12);
+      const auto after = pointAt(station + 0.12);
+      const double dx = after.x - before.x;
+      const double dy = after.y - before.y;
+      const double chord = std::hypot(dx, dy);
+      // A projection across a corner would penalize the approach to the turn.
+      if (chord < 0.16 ||
+        dx * std::cos(path_heading_) + dy * std::sin(path_heading_) < 0.87 * chord)
+      {
+        break;
+      }
+      previews_.push_back({pointAt(station), {dx / chord, dy / chord}});
+    }
+  }
 
   Point pointAt(double distance) const
   {

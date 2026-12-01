@@ -47,13 +47,10 @@ public:
     setStatus(BT::NodeStatus::RUNNING);
 
     // Keep ticking an active request. Throttle new checks with the ROS clock.
-    if (child_node_->status() != BT::NodeStatus::RUNNING && last_check_ &&
-      now >= *last_check_ && now - *last_check_ < interval_)
-    {
-      return BT::NodeStatus::RUNNING;
-    }
-
     if (child_node_->status() != BT::NodeStatus::RUNNING) {
+      if (last_check_ && now >= *last_check_ && now - *last_check_ < interval_) {
+        return BT::NodeStatus::RUNNING;
+      }
       last_check_ = now;
     }
     return child_node_->executeTick();

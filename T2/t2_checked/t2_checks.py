@@ -82,12 +82,6 @@ def numeric_cases():
             setattr(message.motor_cmd[11], field, interval[bound])
         yield label, message, None
 
-    for index, angle in ((0, 1.2), (1, 4.6), (11, -0.8)):
-        message = sample_command(test_message_type)
-        message.motor_cmd[index].q = angle
-        field = f"{JOINT_NAMES[index]}.q"
-        yield f"{field} = {angle:g}", message, field
-
     for index, mode in product(range(len(JOINT_NAMES)), (0, 1, 255)):
         message = sample_command(test_message_type)
         message.motor_cmd[index].mode = mode

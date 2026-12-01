@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from T5.contact_journal import ContactJournal
-from T5.evaluate import (
-    ContactTracker, GazeboContacts, STEP_NS, action_start_times, contact_sample, detection_ids,
-    marker_points, pose_error,
+from T5.evaluate import GazeboContacts, action_start_times
+from T5.evaluation_metrics import (
+    STEP_NS, ContactTracker, contact_sample, detection_ids, marker_points, pose_error,
 )
 
 
@@ -52,7 +52,7 @@ class ContactTest(unittest.TestCase):
     def test_continuous_force_and_subthreshold_reset(self):
         tracker = ContactTracker()
         tracker.started = STEP_NS
-        tracker.observe(0, {PAIR: 99.0})
+        tracker.observe(0, {})
         for step in range(1, 21):
             tracker.observe(step * STEP_NS, {PAIR: 4.99 if step == 19 else 5.0})
         self.assertEqual(tracker.report(20 * STEP_NS)['status'], 'clear')
@@ -98,7 +98,7 @@ class JournalTest(unittest.TestCase):
             path = Path(folder, 'contacts.tsv')
             path.write_text('t5-contacts-v1\tcourse_w10\t1000000\n' + ''.join(
                 f'{step * STEP_NS}\t{data}\n' for step, data in samples))
-            journal = ContactJournal(path, 'course_w10', ContactTracker, STEP_NS)
+            journal = ContactJournal(path, 'course_w10')
             self.assertTrue(journal.received_sample())
             journal.start(first * STEP_NS)
             return journal.report(last * STEP_NS)

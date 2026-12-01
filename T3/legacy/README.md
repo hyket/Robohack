@@ -12,6 +12,6 @@
 - `train_mujoco.py` — подбор поправок в нативном MuJoCo (v2/v3, секции 5–7 журнала).
 - `evaluate_night.sh` — пакетная оценка PPO-прогонов.
 - `build_trained.sh` — архивный сборщик образа из PPO-прогона.
-- `test_pilot_v2.py` — тесты пилота v2 против патча Walk These Ways.
+- [Тесты пилота v2 против патча Walk These Ways](https://github.com/hyket/Robohack/blob/32f34a2fe9992736b9e45bb458e4edc81e23e011/T3/test_pilot_v2.py) доступны в исходной ревизии PPO.
 - `training/` — патч и constraints для Isaac Gym-окружения.
 - `EXPERIMENTS.md`, `TRAINING.md`, `ML_SPEC.md` — планы, инструкции и спека PPO-этапа (исторические).

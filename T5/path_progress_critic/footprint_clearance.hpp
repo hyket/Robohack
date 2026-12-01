@@ -50,6 +50,9 @@ public:
 
   double shortfall(const Point & center, double yaw, double margin) const
   {
+    if (faces_.empty()) {
+      return 0.0;
+    }
     const double cos_yaw = std::cos(yaw);
     const double sin_yaw = std::sin(yaw);
     double nearest = margin + cell_radius_;
@@ -73,7 +76,7 @@ public:
       }
       nearest = std::min(nearest, separation);
     }
-    return faces_.empty() ? 0.0 : margin + cell_radius_ - nearest;
+    return margin + cell_radius_ - nearest;
   }
 
   std::vector<Point> obstacles;

@@ -4,13 +4,16 @@ import argparse
 import json
 import math
 
+if __package__:
+    from .evaluation_metrics import ContactTracker, STEP_NS
+else:
+    from evaluation_metrics import ContactTracker, STEP_NS
+
 
 class ContactJournal:
-    def __init__(self, path, world, tracker_type, step_ns):
+    def __init__(self, path, world):
         self.path = path
-        self.header = f't5-contacts-v1\t{world}\t{step_ns}\n'.encode()
-        self.tracker_type = tracker_type
-        self.step = step_ns
+        self.header = f't5-contacts-v1\t{world}\t{STEP_NS}\n'.encode()
         self.started = None
 
     def start(self, stamp):
@@ -28,10 +31,10 @@ class ContactJournal:
 
     def report(self, end):
         # Replaying the file allows independent windows for physical goal and action termination.
-        tracker = self.tracker_type()
+        tracker = ContactTracker()
         tracker.started = self.started
-        first_step = self.started // self.step * self.step
-        last_step = (end + self.step - 1) // self.step * self.step
+        first_step = self.started // STEP_NS * STEP_NS
+        last_step = (end + STEP_NS - 1) // STEP_NS * STEP_NS
         expected = first_step
         frames = feedback_frames = parse_errors = 0
         first_missing = error = None
@@ -51,7 +54,7 @@ class ContactJournal:
                             break
                         fields = raw_data.rstrip(b'\n').split(b'\t')
                         feedback = int(fields[0])
-                        if stamp % self.step or stamp < expected or feedback < 0 or len(fields) % 3 != 1:
+                        if stamp % STEP_NS or stamp < expected or feedback < 0 or len(fields) % 3 != 1:
                             raise ValueError('invalid physics step')
                         forces = {}
                         for offset in range(1, len(fields), 3):
@@ -60,14 +63,14 @@ class ContactJournal:
                             if left >= right or (left, right) in forces or not math.isfinite(force) or force < 0:
                                 raise ValueError('invalid contact pair or force')
                             forces[(left, right)] = force
-                    except (ValueError, UnicodeError):
+                    except ValueError:
                         parse_errors += 1
                         tracker.streaks.clear()
                         continue
                     if expected != stamp and first_missing is None:
                         first_missing = expected
                     tracker.observe(stamp, forces)
-                    expected = stamp + self.step
+                    expected = stamp + STEP_NS
                     frames += 1
                     feedback_frames += feedback > 0
                     if stamp == last_step:
@@ -82,15 +85,13 @@ class ContactJournal:
             source='gzserver_world_update_end', complete=bool(complete),
             status='violation' if result['violations'] else ('clear' if complete else 'unverified'),
             first_missing_step_ns=first_missing, frames=frames,
-            missing_frames=(last_step - first_step) // self.step + 1 - frames,
+            missing_frames=(last_step - first_step) // STEP_NS + 1 - frames,
             robot_force_feedback_frames=feedback_frames, parse_errors=parse_errors, error=error,
         )
         return result
 
 
 if __name__ == '__main__':
-    from evaluate import ContactTracker, STEP_NS
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('journal')
     parser.add_argument('--world', choices=('course_w10', 'course_w20'), required=True)
@@ -99,6 +100,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if not 0 <= args.start_ns <= args.end_ns:
         parser.error('expected 0 <= start-ns <= end-ns')
-    journal = ContactJournal(args.journal, args.world, ContactTracker, STEP_NS)
+    journal = ContactJournal(args.journal, args.world)
     journal.start(args.start_ns)
     print(json.dumps(journal.report(args.end_ns)))

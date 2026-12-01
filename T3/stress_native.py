@@ -24,7 +24,6 @@ import argparse
 import json
 import math
 import os
-import re
 import sys
 from functools import partial
 from itertools import cycle
@@ -33,7 +32,8 @@ from unittest.mock import patch
 
 import mujoco
 import numpy as np
-from demo import MAX_DURATION_S, SIMULATOR_REVISION, WARMUP_S, Episode, euler_angles, simulator_directory
+from demo import MAX_DURATION_S, SIMULATOR_REVISION, Episode, simulator_directory
+from stress_scenario import NS_PER_S, Disturbances, control_intervals, load_scenarios, start_hold_duration
 
 
 MUJOCO_VERSION = '3.3.7'
@@ -53,62 +53,9 @@ from t2_checks import ManualWorker
 from t2_checks import test_message_type as make_message
 
 
-NS_PER_S = 1_000_000_000
-VELOCITY = (0.6, 0.0, 0.0)
+DEFAULT_SPEED = 0.6
 FIXED_SPEEDS = (0.2, 0.4, 0.6)
 SIM_MOTOR_DAMPING = 2.0
-SCENARIO_NUMBERS = ('sliding_friction', 'roll_deg', 'pitch_deg', 'push_force_n',
-                    'push_at_scored_s', 'push_duration_s')
-
-
-def start_hold_duration(scenario):
-    duration = scenario.get('start_hold_s')
-    if duration is None:
-        return 0.0
-    if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
-        raise ValueError(f'{scenario["id"]}: start_hold_s must be finite and nonnegative')
-    return duration
-
-
-def control_intervals(scenario):
-    intervals = scenario.get('control_intervals_ms')
-    if intervals is None:
-        return ()
-    if not isinstance(intervals, (list, tuple)) or not intervals or any(
-        type(value) is not int or value not in (10, 12, 14) for value in intervals
-    ):
-        raise ValueError(f'{scenario["id"]}: control_intervals_ms must be a nonempty sequence of 10, 12, or 14')
-    return intervals
-
-
-def load_scenarios(path):
-    scenarios = json.loads(path.read_text())
-    if not isinstance(scenarios, list) or not scenarios:
-        raise ValueError('manifest must contain a nonempty JSON list')
-    ids = set()
-    for row in scenarios:
-        if not isinstance(row, dict):
-            raise ValueError('each scenario must be a JSON object')
-        name = row.get('id')
-        if not isinstance(name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]*', name) or name in ids:
-            raise ValueError(f'invalid or duplicate scenario id: {name!r}')
-        if not isinstance(row.get('family'), str) or not row['family']:
-            raise ValueError(f'{name}: family must be a nonempty string')
-        ids.add(name)
-        for field in SCENARIO_NUMBERS:
-            value = row.get(field)
-            if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
-                raise ValueError(f'{name}: {field} must be finite')
-        start_hold_duration(row)
-        control_intervals(row)
-        friction = row.get('sliding_friction')
-        if friction is not None and friction <= 0:
-            raise ValueError(f'{name}: sliding_friction must be positive')
-        if row.get('push_force_n'):
-            start, duration = row.get('push_at_scored_s'), row.get('push_duration_s')
-            if start is None or not 0 <= start < MAX_DURATION_S or duration is None or duration <= 0:
-                raise ValueError(f'{name}: signed push needs a nonnegative scoring time and positive duration')
-    return scenarios
 
 
 def wire_command(message):
@@ -128,28 +75,8 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     model = mujoco.MjModel.from_xml_path(str(SCENE))
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key('home').id)
-
-    roll_deg = scenario.get('roll_deg') or 0.0
-    pitch_deg = scenario.get('pitch_deg') or 0.0
-    roll, pitch = (math.radians(angle) / 2.0 for angle in (roll_deg, pitch_deg))
-    cr, cp = math.cos(roll), math.cos(pitch)
-    sr, sp = math.sin(roll), math.sin(pitch)
-    data.qpos[3:7] = (cp * cr, cp * sr, sp * cr, -sp * sr)
-
-    floor = model.geom('floor').id
-    feet = [model.geom(leg).id for leg in core.LEG_ORDER]
-    friction = scenario.get('sliding_friction')
-    expected_friction = float(model.geom_friction[feet[0], 0]) if friction is None else friction
-    if friction is not None:
-        # Foot geoms have higher priority than the floor, so their sliding
-        # coefficients control these contacts. Retain spin and roll friction.
-        model.geom_friction[feet, 0] = friction
-
-    mujoco.mj_forward(model, data)
-    initial_roll, initial_pitch, initial_yaw = map(math.degrees, euler_angles(*data.qpos[3:7]))
-    for field, actual, requested in (('roll', initial_roll, roll_deg), ('pitch', initial_pitch, pitch_deg)):
-        if not math.isclose(actual, requested, abs_tol=1e-9):
-            raise ValueError(f'{scenario["id"]}: initial {field} is {actual:g}°, requested {requested:g}°')
+    tick_ns = round(model.opt.timestep * NS_PER_S)
+    disturbances = Disturbances(scenario, model, data, core.LEG_ORDER, tick_ns)
 
     # Match the public simulator's direct joint torques and disable the XML PD drives.
     model.actuator_gainprm[:, 0] = 0.0
@@ -157,8 +84,6 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     data.ctrl[:] = 0.0
     q_addresses = [model.joint(name).qposadr[0] for name in core.JOINT_NAMES]
     dq_addresses = [model.joint(name).dofadr[0] for name in core.JOINT_NAMES]
-    trunk = model.body('trunk').id
-    tick_ns = round(model.opt.timestep * NS_PER_S)
     if any(interval % tick_ns for interval in control_intervals_ns):
         raise ValueError('the pinned physics step does not divide a command interval')
 
@@ -189,7 +114,7 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
         controller = Controller(stream.last_angles)
 
     applied = initial_hold
-    speed = command_changes[0][1] if command_changes else VELOCITY[0]
+    speed = command_changes[0][1] if command_changes else DEFAULT_SPEED
     if profile_duration is None:
         episode = Episode(speed, MAX_DURATION_S)
     else:
@@ -202,19 +127,9 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     next_change = iter(schedule)
     change = next(next_change, None)
     recorded_changes = [[0.0, speed]]
-    push_force = scenario.get('push_force_n') or 0.0
-    push_start = round((WARMUP_S + (scenario.get('push_at_scored_s') or 0.0)) * NS_PER_S)
-    push_end = push_start + round((scenario.get('push_duration_s') or 0.0) * NS_PER_S)
-    push_ticks_expected = (push_end + tick_ns - 1) // tick_ns - (push_start + tick_ns - 1) // tick_ns
-    push_ticks = 0
-    push_first_ns = push_last_ns = None
-    push_impulse = 0.0
-    contact_count = 0
-    contact_min, contact_max = math.inf, -math.inf
     reject_count = 0
     first_rejection = None
     rejection_events = []
-    pelvis_force = data.xfrc_applied[trunk]
 
     now_ns = 0
     publish_intervals = cycle(control_intervals_ns)
@@ -254,68 +169,22 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
                     rejection_events.append([stamp, rejection])
             worker.finish()
 
-        c = applied
         data.qfrc_applied[dq_addresses] = core.motor_torque(
-            c['mode'], c['q'], c['dq'], c['tau'], c['kp'], c['kd'], q, dq,
+            applied['mode'], applied['q'], applied['dq'], applied['tau'], applied['kp'], applied['kd'], q, dq,
             damping=1.0 if applied is initial_hold else SIM_MOTOR_DAMPING,
         )
-        pelvis_force[1] = push_force if push_start <= now_ns < push_end else 0.0
-        if pelvis_force[1]:
-            if push_first_ns is None:
-                push_first_ns = now_ns
-            push_last_ns = now_ns + tick_ns
-            push_ticks += 1
-            push_impulse += float(pelvis_force[1]) * tick_ns / NS_PER_S
-
+        disturbances.apply_push(now_ns)
         mujoco.mj_step(model, data)
-        for contact in data.contact:
-            if contact.efc_address < 0 or contact.dim < 3:
-                continue
-            geom1, geom2 = contact.geom
-            if (geom1 == floor and geom2 in feet) or (geom2 == floor and geom1 in feet):
-                contact_count += 1
-                first, second = map(float, contact.friction[:2])
-                contact_min = min(contact_min, first, second)
-                contact_max = max(contact_max, first, second)
+        disturbances.record_contacts(data.contact)
         now_ns += tick_ns
         if not math.isclose(data.time, (start_hold_ns + now_ns) / NS_PER_S, abs_tol=1e-9):
             raise RuntimeError(f'{scenario["id"]}: native physics time diverged from control time')
 
-    friction_verified = bool(contact_count) and all(
-        math.isclose(value, expected_friction, abs_tol=1e-12) for value in (contact_min, contact_max)
-    )
-    push_verified = (
-        push_ticks_expected > 0 and push_ticks == push_ticks_expected and
-        math.isclose(push_impulse, push_force * push_ticks_expected * tick_ns / NS_PER_S, abs_tol=1e-9)
-        if push_force else push_ticks == 0
-    )
     trace = {
         'scenario': scenario,
         'result': episode.result,
         'frames': episode.frames,
-        'disturbances': {
-            'verified': friction_verified and push_verified,
-            'initial_attitude': {
-                'roll_deg': initial_roll, 'pitch_deg': initial_pitch, 'yaw_deg': initial_yaw,
-                'verified': True,
-            },
-            'friction': {
-                'expected': expected_friction,
-                'effective_min': contact_min if contact_count else None,
-                'effective_max': contact_max if contact_count else None,
-                'foot_ground_contacts': contact_count,
-                'verified': friction_verified,
-            },
-            'push': {
-                'target_body': 'trunk', 'world_axis': 'y',
-                'first_scored_s': None if push_first_ns is None else push_first_ns / NS_PER_S - WARMUP_S,
-                'end_scored_s': None if push_last_ns is None else push_last_ns / NS_PER_S - WARMUP_S,
-                'applied_steps': push_ticks,
-                'expected_steps': push_ticks_expected if push_force else 0,
-                'impulse_n_s': push_impulse,
-                'verified': push_verified,
-            },
-        },
+        'disturbances': disturbances.report(),
         'native': {
             'simulator_revision': SIMULATOR_REVISION,
             'mujoco_version': mujoco.__version__,
