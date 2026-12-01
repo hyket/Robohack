@@ -25,7 +25,9 @@ from straight_metrics import episode_metrics
 
 MODEL_ID = re.compile(r'v[0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*')
 HEADING_GAIN = 2.4
-TUNING = 'stock'
+TUNING = os.environ.get('T3_SCREEN_TUNING', 'stock')
+if TUNING not in ('stock', 'validated'):
+    raise SystemExit('T3_SCREEN_TUNING must be stock or validated')
 ABSOLUTE_BIAS_TARGET_MPS = 0.03
 SCREEN_SPEEDS = (0.1, 0.2, 0.4, 0.6)
 CONFIRM_SPEEDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
@@ -324,7 +326,9 @@ def main():
     report = {
         'stage': 'confirm' if args.confirm else 'screen', 'native_simulator_revision': SIMULATOR_REVISION,
         'mujoco_version': mujoco.__version__, 'imu_heading_gain': HEADING_GAIN, 'tuning': TUNING,
-        'forward_boost_mps': 0.0, 'start_ramp_s': 0.0, 'lateral_bias_mps': 0.0,
+        'forward_boost_mps': 0.0 if TUNING == 'stock' else 0.24,
+        'start_ramp_s': 0.0 if TUNING == 'stock' else 0.65,
+        'lateral_bias_mps': 0.0 if TUNING == 'stock' else 0.06,
         'conditions': cases, 'fixed_commands_mps': speeds, 'speed_profile': SPEED_PROFILE,
         'speed_profile_duration_s': SPEED_PROFILE_DURATION_S,
         'thresholds': thresholds, 'baseline': baseline, 'candidates': candidates,
