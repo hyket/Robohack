@@ -2,6 +2,8 @@
 
 `/entrypoint.sh T3` запускает политику Walk These Ways и Safety Block из T2. Образ `linux/amd64` по умолчанию содержит опубликованные авторами веса. Инференс выполняется на CPU в NumPy. Рабочую дообученную политику `v0-ppo-control-200` собирают отдельно. [Walk These Ways](https://github.com/Improbable-AI/walk-these-ways) · [Происхождение стоковых весов](checkpoints/README.md) · [Каталог моделей](MODELS.md)
 
+**Финальный образ на 1 декабря 2026** — `go1-participant:t3-final-last-two-8` с чемпионом `v6-last-two-8`, дистиллятом `v0` из ветки `T3_gpt`. Собирается командой `bash T3/build_final.sh` из весов [checkpoints/v6-last-two-8.npz](checkpoints/v6-last-two-8.npz) (SHA-256 проверяется скриптом); финалист `v6-ridge-1` — `bash T3/build_final.sh ridge`. Важная деталь: дефолты контроллера в коде остались `v0`-шными (boost `0,24` м/с, ramp `0,65` с, bias `+0,06` м/с) — они нужны для воспроизведения старых замеров и страховки-отката на `v0` через `build_trained.sh`. Образ чемпиона пинит свою конфигурацию через ENV внутри контейнера: `T3_FORWARD_BOOST_MPS=0.10`, `T3_START_RAMP_S=0.65`, `T3_LATERAL_BIAS_MPS=0`, `T3_HEADING_GAIN=2.4`. Меньший boost и нулевой bias подобраны свипом: веса дистиллята уже компенсируют недобор скорости, боевые надстройки поверх них дают перехлёст. В финальном confirm (3 holdout-сценария, 21 прогон) — падений 0, отклонений 0, время 3 м на 0,6 м/с — 5,14–5,24 с, худший снос 0,453 м. [Журнал, разделы 13–16](EXPERIMENT_LOG.md) · [Карточки v6](MODELS.md#v6-last-two-8) · [Разбор метода](../Docs/T3-HANDBOOK.html#distill)
+
 ```mermaid
 flowchart LR
     Judge -->|/cmd_vel| Policy[t3_policy]

@@ -186,7 +186,8 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
         for name in ('T3_FORWARD_BOOST_MPS', 'T3_START_RAMP_S', 'T3_LATERAL_BIAS_MPS'):
             if tuning == 'stock':
                 os.environ[name] = '0'
-            else:
+            elif name not in os.environ:
+                # validated: controller defaults, unless explicitly overridden
                 os.environ.pop(name, None)
         controller = Controller(stream.last_angles)
 
