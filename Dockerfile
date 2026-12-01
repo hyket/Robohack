@@ -56,6 +56,8 @@ RUN trained=true && lateral_bias=0 \
     && printf '%s  %s\n' "$checksum" "$checkpoint" | sha256sum --check \
     && mkdir /selected \
     && cp "$checkpoint" /selected/walk_these_ways.npz \
+    && printf '# T3 checkpoint\n\nThe image packages `%s` as `walk_these_ways.npz`.\n\nSHA-256 `%s`\n' \
+        "$checkpoint" "$checksum" > /selected/README.md \
     && printf 'self_trained_rl=%s\nexport T3_FORWARD_BOOST_MPS="${T3_FORWARD_BOOST_MPS:-%s}"\nexport T3_LATERAL_BIAS_MPS="${T3_LATERAL_BIAS_MPS:-%s}"\n' \
         "$trained" "$boost" "$lateral_bias" > /selected/settings.sh \
     && printf '%s\n' 'export T3_HEADING_GAIN="${T3_HEADING_GAIN:-2.4}"' \
@@ -87,8 +89,7 @@ ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     OMP_NUM_THREADS=1
 COPY T3/policy.py T3/controller.py T3/participant.py /opt/t3/
 COPY --from=t3_checkpoint /selected/ /opt/t3/checkpoints/
-COPY T3/checkpoints/LICENSE-walk-these-ways.txt \
-    T3/checkpoints/README.md /opt/t3/checkpoints/
+COPY T3/checkpoints/LICENSE-walk-these-ways.txt /opt/t3/checkpoints/
 COPY --chmod=0755 entrypoint.sh /entrypoint.sh
 
 USER participant
