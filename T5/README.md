@@ -2,7 +2,7 @@
 
 `/entrypoint.sh T5` запускает лидарно-инерциальную одометрию T4, SLAM Toolbox, Nav2 и OpenCV ArUco. Nav2 принимает цель в `map` через `/navigate_to_pose` и управляет Go1 через `/cmd_vel`. Распознавание работает параллельно и публикует текущие ID в `/aruco/detections`.
 
-Соберите образ `go1-participant:t5` по [инструкции в корне](../README.md#сборка-и-проверка). Используйте Gazebo Classic Course с CHAMP, lockstep и пятью камерами. Для быстрого запуска из каталога публичного симулятора подойдут команды ниже.
+Соберите образ `go1-participant:t5` по [инструкции в корне](../README.md#сборка-и-проверка). Подготовьте [публичный симулятор закреплённой версии](../T3/README.md#публичный-симулятор) с Gazebo Classic Course, CHAMP, lockstep и пятью камерами. Запустите команду из каталога симулятора.
 
 ```bash
 python3 run_local.py --task T5 --course-width 1.0 --gui --logs \

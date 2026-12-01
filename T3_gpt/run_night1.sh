@@ -151,10 +151,6 @@ if [[ -z "$baseline" ]]; then
 fi
 [[ -n "$baseline" && -s "$baseline" ]] || die 'v0-ppo-control-200.npz not found; pass its path as the first argument'
 mkdir -p T3_gpt/data
-if [[ "$(realpath "$baseline")" != "$(realpath T3_gpt/data/v0-ppo-control-200.npz 2>/dev/null || echo none)" ]]; then
-    cp -n -- "$baseline" T3_gpt/data/v0-ppo-control-200.npz
-fi
-baseline=T3_gpt/data/v0-ppo-control-200.npz
 
 batch="output/t3-training/t3-night1-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$batch"
@@ -190,7 +186,7 @@ fi
 # 2. Distillation training (GPU). All 10 variants, 8 epochs.
 train_dir="$batch/gpt"
 if [[ -s T3_gpt/data/demonstrations.npz ]]; then
-    run_stage train bash T3_gpt/run.sh --output "$train_dir" || failed=1
+    run_stage train bash T3_gpt/run.sh --weights "$baseline" --output "$train_dir" || failed=1
 else
     printf 'train=skipped (no dataset)\n' | tee -a "$log" "$batch/status.txt"; failed=1
 fi

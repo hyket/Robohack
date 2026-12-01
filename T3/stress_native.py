@@ -179,16 +179,13 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
     guard = CollisionGuard(SAFETY / 'model/scene.xml', SAFETY / 't2_collision_pairs.csv', JOINT_NAMES)
     worker = ManualWorker()
     stream = PolicyCommandStream(make_message, guard, worker)
+    overrides = {'T3_HEADING_GAIN': str(gain)}
+    if tuning == 'stock':
+        overrides.update(T3_FORWARD_BOOST_MPS='0', T3_START_RAMP_S='0', T3_LATERAL_BIAS_MPS='0')
     with (
-        patch.dict(os.environ, T3_HEADING_GAIN=str(gain)),
+        patch.dict(os.environ, overrides),
         patch.object(controller_module, 'WalkTheseWays', partial(WalkTheseWays, weights)),
     ):
-        for name in ('T3_FORWARD_BOOST_MPS', 'T3_START_RAMP_S', 'T3_LATERAL_BIAS_MPS'):
-            if tuning == 'stock':
-                os.environ[name] = '0'
-            elif name not in os.environ:
-                # validated: controller defaults, unless explicitly overridden
-                os.environ.pop(name, None)
         controller = Controller(stream.last_angles)
 
     applied = initial_hold

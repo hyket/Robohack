@@ -6,7 +6,7 @@
 
 ## Запуск на Windows
 
-Распакуй ZIP так, чтобы рядом с `T3` появилась папка `T3_gpt` с файлами `data/v0-ppo-control-200.npz` и `data/demonstrations.npz`. Из корня репозитория в WSL запусти:
+Веса `data/v0-ppo-control-200.npz` и демонстрации `data/demonstrations.npz` входят в репозиторий. Из корня проекта в WSL запусти:
 
 ```bash
 bash T3_gpt/run.sh
@@ -16,12 +16,12 @@ bash T3_gpt/run.sh
 
 По умолчанию каждый вариант проходит восемь эпох. Точные имена печатает `bash T3_gpt/run.sh --list`. Чтобы выполнить один вариант, добавь `--experiment mse`. Для короткого диагностического запуска можно задать `--epochs 2`. Файлы моделей и настройки останутся в новой папке `T3_gpt/results/`. Для сравнения пришли её целиком.
 
-## Общий запуск с матрицами PPO
+## Архивный запуск с матрицами PPO
 
-Положи `v0-ppo-control-200.pt` в корень Robohack и обнови ветку `T3` до версии со скриптом `T3/legacy/run_matrix.sh`. Из WSL запусти:
+Открой [ревизию PPO](../T3/legacy/README.md), положи `v0-ppo-control-200.pt` в корень Robohack и запусти в WSL:
 
 ```bash
-bash T3/legacy/gpt_run_all.sh
+bash T3_gpt/run_all.sh
 ```
 
 Сначала идут 10 вариантов `T3_gpt`, затем 31 прогон PPO на 1024 средах, до 12 итераций каждый. Общий вывод сохраняется в `run.log`, коды завершения двух серий записываются в `status.txt`. Пришли ZIP из строки `Archive to send:` с метриками, логами и списком чекпойнтов. Строка `Weights for MuJoCo:` указывает на отдельный ZIP с экспортами NPZ для проверки походки. Промежуточные PT доступны в папке прогона на Windows.
@@ -63,11 +63,9 @@ bash T3/legacy/gpt_run_all.sh
 Открывай команды из корня Robohack с установленным MuJoCo 3.3.7 и распакованным публичным симулятором. В переносимом пакете эти данные уже подготовлены.
 
 ```bash
-mkdir -p T3_gpt/data
-cp output/t3-training/model-catalog/weights/v0-ppo-control-200.npz T3_gpt/data/
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 ~/.venvs/robohack-t2/bin/python T3_gpt/collect.py \
   --weights T3_gpt/data/v0-ppo-control-200.npz \
-  --output T3_gpt/data/demonstrations.npz
+  --output output/t3-training/demonstrations.npz
 ```
 
 Отчёт рядом с датасетом показывает покрытие по командам и профилю. Подтверждённое качество определяется парными самостоятельными эпизодами в MuJoCo. Храните `batch.json` вместе с весами каждого прогона для сверки происхождения.

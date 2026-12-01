@@ -28,19 +28,8 @@ def bounded_setting(name, default, minimum, maximum):
 
 
 class Controller:
-    # The defaults below ARE the validated configuration of the public
-    # ROS/MuJoCo stand (10/10 episodes, T3/EXPERIMENT_LOG.md section 10):
-    # heading gain 2.4, forward boost 0.24 m/s, start ramp 0.65 s,
-    # lateral bias +0.06 m/s. Baking them into the code means a plain
-    # `docker build` of this repo reproduces the tested behaviour instead of
-    # silently shipping the uncorrected stock controller; earlier the same
-    # values only existed as T3_* ENV set by an out-of-tree build recipe.
-    # The T3_* environment variables still override every default, so a stock
-    # comparison run is one `-e T3_HEADING_GAIN=0 -e T3_FORWARD_BOOST_MPS=0
-    # -e T3_START_RAMP_S=0 -e T3_LATERAL_BIAS_MPS=0` away.
-    # CAUTION: lateral_bias +0.06 was fitted to the drift sign observed on the
-    # public stand. On the hidden stand the drift may point the other way and
-    # the bias would then hurt; zero it out unless the sign is confirmed there.
+    # v0 tuning on the public MuJoCo stand (EXPERIMENT_LOG.md, section 10).
+    # The image supplies checkpoint-specific tuning through T3_* variables.
     VALIDATED_HEADING_GAIN = 2.4
     VALIDATED_FORWARD_BOOST = 0.24
     VALIDATED_START_RAMP_S = 0.65
@@ -108,11 +97,10 @@ class Controller:
         forward = velocity[0] > 0 and velocity[1] == 0 and velocity[2] == 0
         if self.heading_gain:
             velocity = self._hold_heading(observation[0], velocity)
-        if forward:
-            if self.forward_boost or self.start_ramp_ns or self.lateral_bias:
-                velocity = self._shape_forward(now_ns, velocity)
-        else:
+        if not forward:
             self.forward_start_ns = None
+        elif self.forward_boost or self.start_ramp_ns or self.lateral_bias:
+            velocity = self._shape_forward(now_ns, velocity)
         if not any(velocity):
             if self.next_inference_ns is not None:
                 self.reset()

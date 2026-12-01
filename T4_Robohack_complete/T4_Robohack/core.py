@@ -76,7 +76,6 @@ class Estimator:
         self.position = np.zeros(2)
         self.reference = None
         self.last_stamp = None
-        self.last_yaw = None
         self.velocity = np.zeros(2)
 
     def keyframe(self, points, indices, yaw):
@@ -102,7 +101,7 @@ class Estimator:
         if self.reference is None:
             if not self.keyframe(points, indices, yaw):
                 return Result(False, 'insufficient_geometry')
-            self.last_stamp, self.last_yaw = stamp, yaw
+            self.last_stamp = stamp
             return Result(True, 'initialized', 0., len(self.reference))
         dt = stamp-self.last_stamp
         rotated = points @ rz(wrap(yaw-self.anchor_yaw)).T
@@ -138,7 +137,7 @@ class Estimator:
         self.velocity = (candidate-self.position)/dt
         self.position = candidate
         self.translation = t
-        self.last_stamp, self.last_yaw = stamp, yaw
+        self.last_stamp = stamp
         # Fixed keyframes while stationary avoid integrating frame-to-frame noise.
         if np.linalg.norm(t) > .20 or abs(wrap(yaw-self.anchor_yaw)) > .25:
             self.keyframe(points, indices, yaw)
