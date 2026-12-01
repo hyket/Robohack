@@ -1,6 +1,6 @@
 # Легаси T3
 
-Здесь собраны скрипты, матрицы вариантов и инструкции ноябрьского этапа PPO. Финальный образ описан в [документации T3](../README.md), дообучение B.R.U.T. — в [T3/training](../training/README.md).
+Здесь собраны скрипты и инструкции ноябрьского этапа PPO. Финальный образ описан в [документации T3](../README.md), дообучение B.R.U.T. — в [T3/training](../training/README.md).
 
 ## Сборка образов PPO
 
@@ -17,7 +17,7 @@ bash "$ppo_repo/T3/build_trained.sh" /path/to/ppo-run
 ## Скрипты и материалы
 
 - `train.sh`, `train_night.sh`, `train_straight.sh`, `train_pilot_v2.sh` — PPO в Isaac Gym на NVIDIA (WSL/Windows).
-- `run_matrix.sh`, `train_matrix_knobs.sh`, `train_matrix_design.sh`, `matrix_variants.tsv`, `screen_matrix.py` — матрица 31 прогона (секция 13 журнала).
+- Рецепты для матрицы из 31 прогона задают [варианты K](train_matrix_knobs.sh) и [варианты D](train_matrix_design.sh). Запуск и проверку выполняют [run_matrix.sh](run_matrix.sh) и [screen_matrix.py](screen_matrix.py). Результаты описаны в секции 13 [журнала](../EXPERIMENT_LOG.md).
 - `train_mujoco.py` — подбор поправок в нативном MuJoCo (v2/v3, секции 5–7 журнала).
 - `evaluate_night.sh` — пакетная оценка PPO-прогонов.
 - `gpt_run_all.sh` — очередь обучения по демонстрациям и матриц PPO.

@@ -14,7 +14,7 @@
 #
 # Stages (each failure is recorded, the rest still runs):
 #   data       collect paired demonstrations (skipped if dataset already exists)
-#   train      10 distillation variants x 8 epochs on GPU
+#   train      10 distillation variants x 8 epochs on CUDA or CPU
 #   rank       native MuJoCo screen, relaxed veto (ranking signal, not acceptance)
 #   finalists  top-3 by mean fixed RMSE (regardless of veto) -> strict --confirm screen
 #   validated  v0 under battle tuning (boost/ramp/bias defaults) fixed + profile
@@ -120,12 +120,15 @@ else
 fi
 export T3_GPT_PYTHON="$train_python"
 printf 'night1: native=%s train=%s\n' "$native_python" "$train_python" | tee /dev/stderr
-"$train_python" - <<'PY'
+device=$("$train_python" - <<'PY'
+import sys
 import torch
-print(f'night1: torch {torch.__version__} cuda_available={torch.cuda.is_available()}')
-if not torch.cuda.is_available():
-    print('night1: WARNING no CUDA, training falls back to CPU (slow); check WSL GPU / driver')
+cuda_available = torch.cuda.is_available()
+print(f'night1: torch {torch.__version__} cuda_available={cuda_available}', file=sys.stderr)
+print('cuda' if cuda_available else 'cpu')
 PY
+) || die 'could not select a PyTorch device'
+printf 'night1: training device=%s\n' "$device"
 
 # --- pinned public simulator (scene.xml + bridge), cloned when missing.
 sim_name='go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a'
@@ -183,10 +186,10 @@ else
         --weights "$baseline" --output T3/training/data/demonstrations.npz --workers 4 || failed=1
 fi
 
-# 2. Distillation training (GPU). All 10 variants, 8 epochs.
+# 2. Distillation training. All 10 variants, 8 epochs.
 train_dir="$batch/gpt"
 if [[ -s T3/training/data/demonstrations.npz ]]; then
-    run_stage train bash T3/training/run.sh --weights "$baseline" --output "$train_dir" || failed=1
+    run_stage train bash T3/training/run.sh --weights "$baseline" --output "$train_dir" --device "$device" || failed=1
 else
     printf 'train=skipped (no dataset)\n' | tee -a "$log" "$batch/status.txt"; failed=1
 fi
@@ -201,7 +204,7 @@ if compgen -G "$train_dir/*.npz" >/dev/null; then
     # 4. Finalists: top-3 by mean fixed RMSE (veto-independent), strict confirm screen.
     finalists="$batch/finalists"
     mkdir -p "$finalists"
-    "$native_python" - "$rank_dir/summary.json" "$train_dir" "$finalists" <<'PY' 2>&1 | tee -a "$log"
+    if ! "$native_python" - "$rank_dir/summary.json" "$train_dir" "$finalists" <<'PY' 2>&1 | tee -a "$log"
 import json, shutil, sys
 from pathlib import Path
 summary, train_dir, out = map(Path, sys.argv[1:4])
@@ -216,15 +219,29 @@ for model, cand in scored[:3]:
         print(f"finalist {model}: mean_fixed_rmse={cand['mean_fixed_rmse_mps']:.5f} "
               f"eligible={cand.get('eligible')}")
 PY
+    then
+        failed=1
+    fi
+    finalist_outcome=not_evaluated
     if compgen -G "$finalists/*.npz" >/dev/null; then
+        confirm_summary="$batch/screen-confirm/summary.json"
         run_stage finalists "$native_python" T3/training/screen.py \
             --baseline "$baseline" --candidates "$finalists" \
             --output "$batch/screen-confirm" --confirm || failed=1
+        if [[ -s "$confirm_summary" ]]; then
+            if ! finalist_outcome=$("$native_python" -c \
+                'import json, sys; print(json.load(open(sys.argv[1]))["selection_status"])' "$confirm_summary"); then
+                finalist_outcome=not_evaluated
+                failed=1
+            fi
+        fi
     else
         printf 'finalists=skipped (no scored candidates)\n' | tee -a "$log" "$batch/status.txt"
     fi
+    printf 'finalists_outcome=%s\n' "$finalist_outcome" | tee -a "$log" "$batch/status.txt"
 else
     printf 'rank=skipped (no trained weights)\n' | tee -a "$log" "$batch/status.txt"; failed=1
+    printf 'finalists_outcome=not_evaluated\n' | tee -a "$log" "$batch/status.txt"
 fi
 
 # 5. v0 under battle tuning (controller defaults 0.24/0.65/+0.06): the missing baseline

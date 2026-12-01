@@ -73,7 +73,8 @@ class CollisionGuard:
             return self.describe(hit, "целевая поза") if hit else None
 
         differences = tuple(end - start for start, end in zip(previous, target))
-        segments = max(1, ceil(max(map(abs, differences)) / MAX_SAMPLE_STEP))
+        # Сохраняем точки исходной сетки 0,1° и проверяем середину каждого интервала.
+        segments = 2 * max(1, ceil(max(map(abs, differences)) / MAX_SAMPLE_STEP))
         for index in range(segments + 1):
             fraction = index / segments
             angles = (

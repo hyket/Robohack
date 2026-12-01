@@ -2,10 +2,16 @@
 
 import unittest
 from math import cos, radians, sin
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import numpy as np
+
 from controller import MAX_HEADING_YAW_RATE, MAX_PROPOSED_STEP, Controller, PolicyCommandStream
-from policy import PERIOD_NS
+from demo import Episode
+from legacy.screen_matrix import discover_checkpoints
+from policy import PERIOD_NS, WalkTheseWays
 from safety_block import PUBLISH_PERIOD_NS, load_collision_guard
 from t2_checks import ManualWorker, publish_at, sample_command
 from t2_checks import test_message_type as make_message
@@ -155,6 +161,47 @@ class PolicyCommandStreamTest(unittest.TestCase):
         expected_hip = accepted.motor_cmd[0].q - MAX_PROPOSED_STEP
         self.assertAlmostEqual(shaped.motor_cmd[0].q, expected_hip, places=7)
         self.assertEqual(stream.last_angles[1:], home[1:])
+
+
+class ObservationTest(unittest.TestCase):
+    def test_large_finite_quaternion_runs_the_policy(self):
+        policy = WalkTheseWays()
+        angles = HeadingHoldTest.home
+        velocities = (0.0,) * 12
+        reference = policy.step((1.0, 0.0, 0.0, 0.0), angles, velocities, HeadingHoldTest.forward)
+        policy.reset()
+        with np.errstate(over='raise', invalid='raise'):
+            actual = policy.step((2e19, 0.0, 0.0, 0.0), angles, velocities, HeadingHoldTest.forward)
+        np.testing.assert_array_equal(actual, reference)
+
+
+class FallThresholdTest(unittest.TestCase):
+    def test_fall_requires_more_than_half_a_second(self):
+        for final_ns, status in ((16_004_000_000, 'success'), (16_004_000_001, 'fall')):
+            with self.subTest(final_ns=final_ns):
+                episode = Episode(0.6, 90)
+                attitude = (1.0, 0.0, 0.0, 0.0)
+                episode.record_ns(14_000_000_000, (0.0, 0.0, 0.2, *attitude), ())
+                episode.record_ns(15_504_000_000, (0.0, 0.0, 0.15, *attitude), ())
+                episode.record_ns(final_ns, (3.0, 0.0, 0.15, *attitude), ())
+                self.assertEqual(episode.result['status'], status)
+
+
+class LegacyCheckpointTest(unittest.TestCase):
+    def test_final_export_uses_last_valid_iteration_after_kl_stop(self):
+        with TemporaryDirectory() as temporary:
+            run = Path(temporary)
+            checkpoints = run / 'checkpoints'
+            checkpoints.mkdir()
+            early = checkpoints / 'ac_weights_000002.pt'
+            early.touch()
+            export = run / 'walk_these_ways.npz'
+            export.touch()
+            (run / 'kl-stop.json').write_text(
+                '{"iteration": 6, "last_valid_checkpoint": "/original/checkpoints/ac_weights_000005.pt"}',
+                encoding='utf-8',
+            )
+            self.assertEqual(discover_checkpoints(run, [2, 4, 10]), {2: early, 5: export})
 
 
 if __name__ == "__main__":

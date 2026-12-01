@@ -15,7 +15,8 @@ SIMULATOR_REVISION = '3473f086fd8a111592b4b9d822500c79f20c811a'
 WARMUP_S = 1.5
 DISTANCE_M = 3.0
 MAX_DURATION_S = 90.0
-FALL_TIME_S = 0.5
+FALL_TIME_NS = 500_000_000
+NS_PER_S = 1_000_000_000
 MAX_TILT_RAD = math.radians(50)
 SPEED_PROFILE = ((0.0, 0.0), (1.5, 0.2), (6.5, 0.6), (11.5, 0.2), (16.5, 0.0))
 SPEED_PROFILE_DURATION_S = 19.5
@@ -55,6 +56,10 @@ class Episode:
         self.result = None
 
     def record(self, stamp, pose, joints):
+        self.record_ns(round(stamp * NS_PER_S), pose, joints)
+
+    def record_ns(self, stamp_ns, pose, joints):
+        stamp = stamp_ns / NS_PER_S
         if self.frames and stamp <= self.frames[-1][0]:
             return
         roll, pitch, yaw = euler_angles(*pose[3:])
@@ -78,8 +83,8 @@ class Episode:
             ('pitch', abs(pitch) > MAX_TILT_RAD),
         ):
             if violated:
-                start = self.violation_since.setdefault(name, stamp)
-                if stamp - start > FALL_TIME_S:
+                start = self.violation_since.setdefault(name, stamp_ns)
+                if stamp_ns - start > FALL_TIME_NS:
                     self.finish('fall', scored_time, name)
                     return
             else:
@@ -158,7 +163,8 @@ def capture(args):
         if not armed or latest_state is None or clock is None or episode.result is not None:
             return
         header = message.header.stamp
-        stamp = header.sec + header.nanosec * 1e-9
+        stamp_ns = header.sec * NS_PER_S + header.nanosec
+        stamp = stamp_ns / NS_PER_S
         if episode.frames and stamp <= episode.frames[-1][0]:
             return
         pose = message.pose.pose
@@ -173,7 +179,7 @@ def capture(args):
                 command.linear.x = speed
             publisher.publish(command)
             next_command = stamp + 0.05
-        episode.record(stamp, (p.x, p.y, p.z, q.w, q.x, q.y, q.z), joints)
+        episode.record_ns(stamp_ns, (p.x, p.y, p.z, q.w, q.x, q.y, q.z), joints)
         last_received = time.monotonic()
 
     node.create_subscription(LowState, '/lowstate', on_state, telemetry_qos)

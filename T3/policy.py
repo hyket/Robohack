@@ -1,5 +1,6 @@
 """CPU inference for the Walk These Ways Go1 policy."""
 
+from math import hypot, isfinite
 from pathlib import Path
 
 import numpy as np
@@ -79,10 +80,10 @@ class WalkTheseWays:
     def step(self, quaternion_wxyz, q, dq, velocity):
         """Run one 20 ms step using Unitree-order joints and (vx, vy, yaw rate)."""
         quaternion = finite_vector(quaternion_wxyz, 4, "IMU quaternion")
-        norm = np.linalg.norm(quaternion)
-        if norm < 1e-6 or not np.isfinite(norm):
+        norm = hypot(*quaternion)
+        if norm < 1e-6 or not isfinite(norm):
             raise ValueError("Invalid IMU quaternion norm")
-        w, x, y, z = quaternion / norm
+        w, x, y, z = (float(component) / norm for component in quaternion)
         # World down transformed into the body frame by the inverse IMU rotation.
         gravity = (2 * (w * y - x * z), -2 * (w * x + y * z), 2 * (x * x + y * y) - 1)
         angles = finite_vector(q, 12, "Motor angles")[JOINT_ORDER]

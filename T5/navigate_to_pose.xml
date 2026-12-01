@@ -34,10 +34,7 @@
         <Sequence name="RecoverAndReplan">
           <RoundRobin name="RecoveryActions">
             <AlignWithPath goal="{goal}"/>
-            <Sequence>
-              <BackUp backup_dist="0.20" backup_speed="0.08" time_allowance="8.0"/>
-              <AlignWithPath goal="{goal}"/>
-            </Sequence>
+            <!-- Retreat is handled by the same action server as alignment. -->
             <Sequence name="ClearingActions">
               <ClearEntireCostmap service_name="local_costmap/clear_entirely_local_costmap"/>
               <ClearEntireCostmap service_name="global_costmap/clear_entirely_global_costmap"/>

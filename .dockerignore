@@ -6,7 +6,7 @@
 !T2/model/**
 !T2/vendor/
 !T2/vendor/**
-!T2/NOTICE-go1-MIT.txt
+!T2/README.md
 !T2/requirements.lock
 !T2/safety_block.py
 !T2/collision_guard.py

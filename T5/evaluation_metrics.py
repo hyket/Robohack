@@ -59,37 +59,46 @@ class PoseTracker:
     def __init__(self, goal):
         self.goal = goal
         self.final = None
-        self.best = None
         self.goal_pose = None
-        self.gap = False
+        self.samples = {}
 
     def observe(self, start, stamp, pose):
-        previous = start if self.final is None else self.final['sim_ns']
-        self.gap = self.gap or stamp - previous > 2 * POSE_PERIOD_NS
+        if stamp < start or stamp in self.samples:
+            return False
         distance, angle = pose_error(pose, self.goal)
-        self.final = {
+        sample = {
             'sim_ns': stamp, 'pose': pose, 'position_error_m': distance,
             'yaw_error_deg': math.degrees(angle),
         }
-        if self.best is None or distance < self.best['position_error_m']:
-            self.best = self.final
-        if self.goal_pose is None and distance <= 0.5 and angle <= math.pi / 6:
-            self.goal_pose = self.final
+        self.samples[stamp] = sample
+        self.final = sample
+        if self.reaches_goal(sample) and (
+            self.goal_pose is None or stamp < self.goal_pose['sim_ns']
+        ):
+            self.goal_pose = sample
             return True
         return False
 
-    def report(self, end):
-        coverage = self.final is not None and not self.gap and end - self.final['sim_ns'] <= 2 * POSE_PERIOD_NS
-        reached = self.goal_pose is not None
-        evaluated = reached or coverage
-        points = 15 if reached else 0
+    @staticmethod
+    def reaches_goal(sample):
+        return sample['position_error_m'] <= 0.5 and sample['yaw_error_deg'] <= 30.0 + 1e-12
+
+    def report(self, end, start=0):
+        samples = [self.samples[t] for t in sorted(self.samples) if start <= t <= end]
+        final = samples[-1] if samples else None
+        best = min(samples, key=lambda p: p['position_error_m'], default=None)
+        goal_pose = next((sample for sample in samples if self.reaches_goal(sample)), None)
+        stamps = [start, *(sample['sim_ns'] for sample in samples), end]
+        coverage = bool(samples) and all(
+            after - before <= 2 * POSE_PERIOD_NS for before, after in zip(stamps, stamps[1:])
+        )
         return {
-            'goal_reached': reached if evaluated else None,
-            'goal_points': points if evaluated else None,
+            'goal_reached': True if goal_pose else (False if coverage else None),
+            'goal_points': 15 if goal_pose else (0 if coverage else None),
             'pose_coverage': coverage,
-            'goal_pose': self.goal_pose,
-            'best_pose': self.best,
-            'final_pose': self.final,
+            'goal_pose': goal_pose,
+            'best_pose': best,
+            'final_pose': final,
         }
 
 
@@ -158,10 +167,12 @@ class ContactTracker:
         self.streaks = {}
         for pair, force in forces.items():
             if force >= CONTACT_FORCE_N:
-                start = ongoing.get(pair, stamp)
+                # WorldUpdateEnd labels the end of each physics interval.
+                start = ongoing.get(pair, max(self.started, stamp - STEP_NS))
                 self.streaks[pair] = start
-                if stamp - start + STEP_NS >= CONTACT_DURATION_NS and pair not in self.violations:
-                    self.violations[pair] = {'started_ns': start, 'qualified_ns': stamp, 'force_n': force}
+                qualified = start + CONTACT_DURATION_NS
+                if stamp >= qualified and pair not in self.violations:
+                    self.violations[pair] = {'started_ns': start, 'qualified_ns': qualified, 'force_n': force}
 
     def report(self, end):
         violations = [

@@ -146,9 +146,11 @@ def evaluate(args):
             self.create_subscription(String, DETECTIONS, self.marker, 30)
             self.create_subscription(GoalStatusArray, ACTION_STATUS, self.status, qos_profile_action_status_default)
             self.ready = False
+            self.ready_stamp = None
             self.start = None
             self.end = None
             self.last_truth = None
+            self.pre_action_poses = deque(maxlen=200)
             self.poses = metrics.PoseTracker(goal)
             self.last_pose_log = 0
             self.ids = set()
@@ -167,8 +169,14 @@ def evaluate(args):
             if stamp <= 0 or not all(map(math.isfinite, xyz)):
                 return
             self.last_truth = stamp
+            if self.start is None:
+                self.pre_action_poses.append((stamp, xyz))
+                return
+            self.record_pose(stamp, xyz)
+
+        def record_pose(self, stamp, xyz):
             cutoff = self.end if self.end is not None else self.terminal
-            if self.start is None or stamp < self.start or (cutoff is not None and stamp > cutoff):
+            if stamp < self.start or (cutoff is not None and stamp > cutoff):
                 return
             first_goal = self.poses.observe(self.start, stamp, xyz)
             if stamp - self.last_pose_log >= metrics.NS_PER_SECOND:
@@ -195,21 +203,34 @@ def evaluate(args):
                 return
             for status in message.status_list:
                 goal_id = bytes(status.goal_info.goal_id.uuid)
-                if self.goal_id is None and status.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING):
-                    self.goal_id = goal_id
+                if self.goal_id is None:
                     stamp = status.goal_info.stamp
                     now = self.get_clock().now().nanoseconds
                     accepted_ns = stamp.sec * metrics.NS_PER_SECOND + stamp.nanosec
+                    # A terminal status can be the first message we receive.
+                    # Its acceptance stamp must place it after evaluator readiness.
+                    if accepted_ns and accepted_ns < self.ready_stamp:
+                        continue
+                    if status.status not in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING) and (
+                        not accepted_ns or status.status == GoalStatus.STATUS_UNKNOWN
+                    ):
+                        continue
+                    self.goal_id = goal_id
                     times = action_start_times(accepted_ns, now)
                     self.start = times['sim_ns']
                     contacts.start(self.start)
                     emit('action_started', goal_id=goal_id.hex(), **times)
-                if goal_id != self.goal_id or status.status == self.action_status:
+                    for pose_stamp, pose in sorted(self.pre_action_poses):
+                        self.record_pose(pose_stamp, pose)
+                    self.pre_action_poses.clear()
+                if goal_id != self.goal_id or self.terminal is not None or (
+                    self.action_status is not None and status.status <= self.action_status
+                ):
                     continue
                 self.action_status = status.status
                 emit('action_status', status=self.action_status)
                 if status.status in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED):
-                    self.terminal = self.get_clock().now().nanoseconds
+                    self.terminal = max(self.start, self.get_clock().now().nanoseconds)
                     self.terminal_wall = time.monotonic()
                     emit('action_terminal', status=self.action_status, observed_sim_ns=self.terminal)
 
@@ -220,10 +241,10 @@ def evaluate(args):
             if contact is None:
                 contact = contacts.report(self.end)
             goal_contacts = None
-            if self.poses.goal_pose is not None:
-                goal_stamp = self.poses.goal_pose['sim_ns']
+            pose_report = self.poses.report(self.end, self.start)
+            if pose_report['goal_pose'] is not None:
+                goal_stamp = pose_report['goal_pose']['sim_ns']
                 goal_contacts = contact if goal_stamp == self.end else contacts.report(goal_stamp)
-            pose_report = self.poses.report(self.end)
             emit(
                 'summary', reason=reason, evaluated=True, start_ns=self.start, end_ns=self.end,
                 action_status=self.action_status, action_terminal_observed_ns=self.terminal,
@@ -250,6 +271,7 @@ def evaluate(args):
                 contact_seen = contacts.received_sample()
                 if contact_seen or not args.contact_log:
                     node.ready = True
+                    node.ready_stamp = now
                     emit('ready', sim_ns=now, contact_stream_seen=contact_seen)
             if node.start is None:
                 if time.monotonic() >= wait_deadline:
@@ -258,14 +280,16 @@ def evaluate(args):
                 continue
             if wall_deadline is None:
                 wall_deadline = time.monotonic() + args.max_wall_seconds
-            if node.poses.goal_pose is not None and not args.until_action_end:
+            sim_deadline = node.start + round(args.max_sim_seconds * metrics.NS_PER_SECOND)
+            if (node.poses.goal_pose is not None and not args.until_action_end and
+                node.poses.goal_pose['sim_ns'] <= sim_deadline):
                 reason, node.end = 'physical_goal', node.poses.goal_pose['sim_ns']
-            elif node.terminal is not None and (
+            elif node.terminal is not None and node.terminal <= sim_deadline and (
                 now - node.terminal >= 2 * metrics.POSE_PERIOD_NS or time.monotonic() - node.terminal_wall >= 2.0
             ):
                 reason, node.end = 'action_finished', node.terminal
-            elif now - node.start >= args.max_sim_seconds * metrics.NS_PER_SECOND:
-                reason, node.end = 'sim_timeout', now
+            elif now >= sim_deadline and (node.terminal is None or node.terminal > sim_deadline):
+                reason, node.end = 'sim_timeout', sim_deadline
             elif time.monotonic() >= wall_deadline:
                 reason, node.end = 'wall_timeout', now
             if node.end is not None:

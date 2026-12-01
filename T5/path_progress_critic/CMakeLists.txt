@@ -34,7 +34,7 @@ install(TARGETS robohack_t5_replanning_bt LIBRARY DESTINATION lib)
 add_library(robohack_t5_path_alignment SHARED path_alignment.cpp)
 target_compile_features(robohack_t5_path_alignment PRIVATE cxx_std_17)
 ament_target_dependencies(robohack_t5_path_alignment
-  nav2_behaviors nav2_core nav2_msgs nav2_util pluginlib tf2_geometry_msgs)
+  nav2_behaviors nav2_core nav2_costmap_2d nav2_msgs nav2_util pluginlib tf2_geometry_msgs)
 pluginlib_export_plugin_description_file(nav2_core behaviors.xml)
 install(TARGETS robohack_t5_path_alignment LIBRARY DESTINATION lib)
 

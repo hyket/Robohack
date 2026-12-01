@@ -4,6 +4,9 @@
 #include <limits>
 #include <memory>
 
+#include "footprint_clearance.hpp"
+#include "nav2_costmap_2d/cost_values.hpp"
+
 #include "nav2_behaviors/timed_behavior.hpp"
 #include "nav2_msgs/action/spin.hpp"
 #include "pluginlib/class_list_macros.hpp"
@@ -45,6 +48,70 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
     return pose;
   }
 
+  void onConfigure() override
+  {
+    auto node = node_.lock();
+    std::string costmap_topic, footprint_topic;
+    node->get_parameter("costmap_topic", costmap_topic);
+    node->get_parameter("footprint_topic", footprint_topic);
+    costmap_sub_ = std::make_unique<nav2_costmap_2d::CostmapSubscriber>(node, costmap_topic);
+    footprint_sub_ = std::make_unique<nav2_costmap_2d::FootprintSubscriber>(
+      node, footprint_topic, *tf_, robot_base_frame_, transform_tolerance_);
+  }
+
+  void onCleanup() override
+  {
+    costmap_.reset();
+    costmap_sub_.reset();
+    footprint_sub_.reset();
+    footprint_.clear();
+  }
+
+  bool refreshCollisionMap()
+  {
+    std_msgs::msg::Header header;
+    try {
+      costmap_ = costmap_sub_->getCostmap();
+      return footprint_sub_->getFootprintInRobotFrame(footprint_, header) && footprint_.size() >= 3;
+    } catch (const std::runtime_error &) {
+      return false;
+    }
+  }
+
+  bool isPoseClear(const Pose & pose) const
+  {
+    nav2_costmap_2d::Footprint oriented;
+    nav2_costmap_2d::transformFootprint(pose.x, pose.y, pose.theta, footprint_, oriented);
+    std::vector<Point> polygon;
+    polygon.reserve(oriented.size());
+    unsigned int min_x = costmap_->getSizeInCellsX(), min_y = costmap_->getSizeInCellsY();
+    unsigned int max_x = 0, max_y = 0;
+    for (const auto & point : oriented) {
+      unsigned int x, y;
+      if (!costmap_->worldToMap(point.x, point.y, x, y)) {
+        return false;
+      }
+      polygon.push_back({point.x, point.y});
+      min_x = std::min(min_x, x);
+      min_y = std::min(min_y, y);
+      max_x = std::max(max_x, x);
+      max_y = std::max(max_y, y);
+    }
+    const double half_cell = costmap_->getResolution() / 2.0;
+    for (unsigned int y = min_y; y <= max_y; ++y) {
+      for (unsigned int x = min_x; x <= max_x; ++x) {
+        if (costmap_->getCost(x, y) >= nav2_costmap_2d::LETHAL_OBSTACLE) {
+          Point center;
+          costmap_->mapToWorld(x, y, center.x, center.y);
+          if (overlapsCell(polygon, center, half_cell)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   bool isSweepClear(const Pose & from, const Pose & to)
   {
     const double heading_change = angleDifference(to.theta, from.theta);
@@ -58,7 +125,7 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
       sample.x = from.x + fraction * (to.x - from.x);
       sample.y = from.y + fraction * (to.y - from.y);
       sample.theta = from.theta + fraction * heading_change;
-      if (!collision_checker_->isCollisionFree(sample, false)) {
+      if (!isPoseClear(sample)) {
         return false;
       }
     }
@@ -76,12 +143,12 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
       Pose right_yaw = pose;
       left_yaw.theta += yaw_offset;
       right_yaw.theta -= yaw_offset;
-      if (!collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, 0, offset), false) ||
-        !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, 0, -offset), false) ||
-        !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, offset, 0), false) ||
-        !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, -offset, 0), false) ||
-        !collision_checker_->isCollisionFree(left_yaw, false) ||
-        !collision_checker_->isCollisionFree(right_yaw, false))
+      if (!isPoseClear(offsetPose(pose, pose.theta, 0, offset)) ||
+        !isPoseClear(offsetPose(pose, pose.theta, 0, -offset)) ||
+        !isPoseClear(offsetPose(pose, pose.theta, offset, 0)) ||
+        !isPoseClear(offsetPose(pose, pose.theta, -offset, 0)) ||
+        !isPoseClear(left_yaw) ||
+        !isPoseClear(right_yaw))
       {
         break;
       }
@@ -94,7 +161,7 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
   {
     Pose current;
     if (!std::isfinite(goal->target_yaw) || !readPose(current) ||
-      !collision_checker_->isCollisionFree(current, true))
+      !refreshCollisionMap() || !isPoseClear(current))
     {
       return Status::FAILED;
     }
@@ -116,8 +183,13 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
         }
       }
       if (!found) {
-        RCLCPP_WARN(logger_, "No collision-free reposition, turn and path advance");
-        return Status::FAILED;
+        // Keep retreat on the same action server and command publisher as alignment.
+        const Pose retreat = offsetPose(current, current.theta, -0.20, 0.0);
+        if (!isSweepClear(current, retreat)) {
+          RCLCPP_WARN(logger_, "No collision-free reposition, turn, advance or retreat");
+          return Status::FAILED;
+        }
+        waypoints_ = {current, retreat, retreat, retreat};
       }
     }
     next_ = 0;
@@ -176,7 +248,7 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
   {
     Pose current;
     if (clock_->now() >= deadline_ || !readPose(current) ||
-      !collision_checker_->isCollisionFree(current, true))
+      !refreshCollisionMap() || !isPoseClear(current))
     {
       stopRobot();
       return Status::FAILED;
@@ -219,6 +291,10 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
     return Status::RUNNING;
   }
 
+  std::unique_ptr<nav2_costmap_2d::CostmapSubscriber> costmap_sub_;
+  std::unique_ptr<nav2_costmap_2d::FootprintSubscriber> footprint_sub_;
+  std::shared_ptr<nav2_costmap_2d::Costmap2D> costmap_;
+  nav2_costmap_2d::Footprint footprint_;
   std::array<Pose, 4> waypoints_;
   std::size_t next_ = 0;
   rclcpp::Time deadline_{0, 0, RCL_ROS_TIME};

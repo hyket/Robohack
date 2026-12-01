@@ -76,7 +76,13 @@ MUJOCO_GL=egl T3_FORWARD_BOOST_MPS=0.10 T3_LATERAL_BIAS_MPS=0 \
   --output output/t3-training/brut-stress-$(date +%s)
 ```
 
-ENV `T3_*` при `--tuning validated` уважаются — так задаётся конфигурация чемпиона. Для стокового сравнения обнулите все четыре: `T3_HEADING_GAIN=0 T3_FORWARD_BOOST_MPS=0 T3_START_RAMP_S=0 T3_LATERAL_BIAS_MPS=0`.
+В режиме `--tuning validated` стенд читает boost, ramp и bias из окружения. Усиление курса задаёт `--gain`. Для сравнения со стоком запусти:
+
+```bash
+python3 T3/stress_native.py --manifest T3/stress_cases.json \
+  --weights T3/checkpoints/walk_these_ways.npz --tuning stock --gain 0 \
+  --output output/t3-training/stock-stress-$(date +%s)
+```
 
 Видео из записанного эпизода — `demo.py render` + FFmpeg:
 

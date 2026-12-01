@@ -17,7 +17,7 @@ from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool
 from tf2_msgs.msg import TFMessage
-from metrics import load, evaluate
+from metrics import evaluate, evaluate_tf, load
 from tf_receive import body_transforms
 
 
@@ -87,19 +87,13 @@ def main():
         n.destroy_node(); rclpy.try_shutdown()
     if not success:
         return 130
-    import numpy as np
     estimate,truth,transforms=load(destination/'odom.csv'),load(destination/'truth.csv'),load(destination/'tf.csv')
-    report=evaluate(truth,estimate,started+moving_end+5.)
+    moving_start = started+phases[0][0]
+    active_end = started+moving_end
+    report = evaluate(truth, estimate, active_end+5., active_start=moving_start, active_end=active_end)
     report['nominal_side_m']=args.side
     report['commanded_duration_s']=sum(x[0] for x in phases)
-    common,ei,ti=np.intersect1d(estimate[:,0],transforms[:,0],return_indices=True)
-    report['tf_mean_hz']=float((len(transforms)-1)/(transforms[-1,0]-transforms[0,0]))
-    report['tf_max_gap_s']=float(np.max(np.diff(transforms[:,0])))
-    report['tf_gaps_over_50ms']=int(np.sum(np.diff(transforms[:,0])>.050001))
-    lo=max(estimate[0,0],transforms[0,0]); hi=min(estimate[-1,0],transforms[-1,0])
-    expected=int(np.sum((estimate[:,0]>=lo)&(estimate[:,0]<=hi)))
-    report['matching_tf_fraction']=len(common)/expected if expected else None
-    report['tf_pose_matches']=bool(len(common)>0 and np.allclose(estimate[ei,1:],transforms[ti,1:],atol=1e-8))
+    report.update(evaluate_tf(estimate, transforms))
     report['frame_errors']=frame_errors[0]
     report['note']='Local estimate only. Official Judge and hidden scenarios were not run.'
     (destination/'metrics.json').write_text(json.dumps(report,indent=2)+'\n')

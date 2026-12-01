@@ -14,6 +14,44 @@ struct Point
   double y;
 };
 
+// The cell and convex footprint intersect unless a map axis or a footprint
+// edge separates them. The caller limits the scan to the footprint bounds.
+inline bool overlapsCell(const std::vector<Point> & polygon, const Point & center, double half_cell)
+{
+  double area = 0.0;
+  double min_x = polygon.front().x;
+  double max_x = min_x;
+  double min_y = polygon.front().y;
+  double max_y = min_y;
+  for (std::size_t i = 0; i < polygon.size(); ++i) {
+    const auto & a = polygon[i];
+    const auto & b = polygon[(i + 1) % polygon.size()];
+    area += a.x * b.y - a.y * b.x;
+    min_x = std::min(min_x, a.x);
+    max_x = std::max(max_x, a.x);
+    min_y = std::min(min_y, a.y);
+    max_y = std::max(max_y, a.y);
+  }
+  if (center.x + half_cell < min_x || center.x - half_cell > max_x ||
+    center.y + half_cell < min_y || center.y - half_cell > max_y)
+  {
+    return false;
+  }
+  const double winding = std::copysign(1.0, area);
+  for (std::size_t i = 0; i < polygon.size(); ++i) {
+    const auto & a = polygon[i];
+    const auto & b = polygon[(i + 1) % polygon.size()];
+    const double nx = winding * (b.y - a.y);
+    const double ny = winding * (a.x - b.x);
+    if (nx * (center.x - a.x) + ny * (center.y - a.y) >
+      half_cell * (std::abs(nx) + std::abs(ny)))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Soft clearance metric for the convex, padded footprint used on the Go1.
 // Each occupied cell is represented by its center and circumscribed radius.
 class FootprintClearance

@@ -171,6 +171,21 @@ class CommandStream:
         self.pending = (message, now_ns)
         self.last_input_ns = now_ns
 
+    def start_clock(self, now_ns):
+        if self.pending is not None:
+            message, _ = self.pending
+            self.receive(message, now_ns)
+
+    def reset_clock(self):
+        self.pending = None
+        self.last_input_ns = None
+        self.holding = True
+        if self.checking is not None:
+            future, _ = self.checking
+            future.cancel()
+            # Дождаться завершения уже запущенной проверки, отбросив её результат.
+            self.checking = (future, None)
+
     @staticmethod
     def is_fresh(now_ns, received_ns):
         return received_ns is not None and 0 <= now_ns - received_ns < HOLD_AFTER_NS
@@ -189,6 +204,8 @@ class CommandStream:
             return None
         future, received_ns = self.checking
         self.checking = None
+        if received_ns is None:
+            return None
         if future.cancelled():
             self.holding = True
             return "проверка геометрии отменена"
@@ -222,6 +239,7 @@ class CommandStream:
 
 def create_safety_block(validation_worker, cli_args=None, stream_type=CommandStream):
     from rclpy.node import Node
+    from rclpy.parameter import Parameter
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from rosgraph_msgs.msg import Clock as ClockMessage
     from unitree_go.msg import LowCmd
@@ -230,8 +248,12 @@ def create_safety_block(validation_worker, cli_args=None, stream_type=CommandStr
 
     class SafetyBlock(Node):
         def __init__(self):
-            super().__init__("safety_block", cli_args=cli_args)
-            self.sim_time_ns = 0
+            super().__init__(
+                "safety_block",
+                cli_args=cli_args,
+                parameter_overrides=[Parameter("use_sim_time", value=True)],
+            )
+            self.sim_time_ns = None
             self.stream = stream_type(LowCmd, collision_guard, worker=validation_worker)
             self.checked_commands = self.create_publisher(LowCmd, "/lowcmd", 20)
             command_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -246,10 +268,18 @@ def create_safety_block(validation_worker, cli_args=None, stream_type=CommandStr
             now_ns = message.clock.sec * 1_000_000_000 + message.clock.nanosec
             previous_ns = self.sim_time_ns
             self.sim_time_ns = now_ns
+            if previous_ns is None:
+                self.stream.start_clock(now_ns)
+            elif now_ns < previous_ns:
+                self.stream.reset_clock()
             if now_ns <= 0:
                 return
             # Повтор /clock и дополнительные отметки в пределах 10 мс не публикуем.
-            if previous_ns > 0 and previous_ns // PUBLISH_PERIOD_NS == now_ns // PUBLISH_PERIOD_NS:
+            if (
+                previous_ns is not None
+                and previous_ns > 0
+                and previous_ns // PUBLISH_PERIOD_NS == now_ns // PUBLISH_PERIOD_NS
+            ):
                 return
             error = self.stream.publish_tick(now_ns, self.checked_commands.publish)
             if error:

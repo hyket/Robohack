@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -13,8 +14,9 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from model_catalog import DEFAULT_CATALOG, load_policy, register_policy, sha256, tensor_sha256
 
-NETWORKS = {"adaptation": (2100, 256, 128, 2), "body": (2102, 512, 256, 128, 12)}
 BASELINE_ID = "v0-ppo-control-200"
 BASELINE_SHA256 = "2fb703d36a997c71e07416b62b965eb4e7e716869b773804701e064d9f2eb586"
 ACTION_LIMIT = 10.0
@@ -55,6 +57,7 @@ def arguments():
     parser.add_argument("--weights", type=Path, help=f"original {BASELINE_ID} policy NPZ")
     parser.add_argument("--dataset", type=Path, help="MuJoCo demonstrations NPZ")
     parser.add_argument("--output", type=Path, help="fresh directory for batch.json and policy NPZs")
+    parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG, help="shared SQLite model ID catalog")
     parser.add_argument("--experiment", action="append", choices=["all", *EXPERIMENTS], help="repeat to select trials (default: all)")
     parser.add_argument("--list", action="store_true", help="describe all trial variants")
     parser.add_argument("--device", default="cuda", help="PyTorch CUDA or CPU device (default: cuda)")
@@ -72,20 +75,6 @@ def arguments():
     if not (0 < args.validation_fraction < 1):
         parser.error("--validation-fraction must be between 0 and 1")
     return args
-
-
-def load_policy(path):
-    policy = {}
-    with np.load(path, allow_pickle=False) as source:
-        for network, sizes in NETWORKS.items():
-            for index, (inputs, outputs) in enumerate(zip(sizes, sizes[1:])):
-                for param, shape in (("weight", (outputs, inputs)), ("bias", (outputs,))):
-                    key = f"{network}_{index}_{param}"
-                    tensor = source[key]
-                    if tensor.shape != shape or tensor.dtype != np.float32 or not np.isfinite(tensor).all():
-                        raise ValueError(f"{key} must contain finite float32 values of shape {shape}")
-                    policy[key] = tensor
-    return policy
 
 
 def load_dataset(path):
@@ -307,22 +296,6 @@ def validation_metrics(data, rows, raw, baseline_raw):
     }
 
 
-def sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def tensor_sha256(policy):
-    digest = hashlib.sha256()
-    for name in sorted(policy):
-        digest.update(name.encode("ascii"))
-        digest.update(policy[name].astype("<f4", copy=False).tobytes(order="C"))
-    return digest.hexdigest()
-
-
 def atomic_write(path, write):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
         staging = Path(temporary.name)
@@ -449,14 +422,14 @@ def run(args):
                 if not np.isfinite(raw).all() or any(not np.isfinite(exported[key]).all() for key in fitted):
                     raise RuntimeError(f"{name} produced non-finite predictions or weights")
             digest = tensor_sha256(exported)
-            proposed_id = f"v6-{name}-{epoch}"
             duplicate = digest in seen
             if not duplicate:
-                path = output / f"{proposed_id}.npz"
+                model_id = register_policy(args.catalog, digest, name, epoch)
+                path = output / f"{model_id}.npz"
                 if path.exists():
                     raise FileExistsError(f"Checkpoint already exists: {path}")
                 atomic_write(path, lambda stream: np.savez(stream, **exported))
-                seen[digest] = (proposed_id, {"path": path.name, "sha256": sha256(path), "tensor_sha256": digest})
+                seen[digest] = (model_id, {"path": path.name, "sha256": sha256(path), "tensor_sha256": digest})
             model_id, model_checkpoint = seen[digest]
             report["trials"].append({
                 "experiment": name,

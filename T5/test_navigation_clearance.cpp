@@ -17,6 +17,18 @@ constexpr double resolution = 0.025;
 constexpr double margin = 0.10;
 const std::vector<Point> footprint{{0.31, 0.25}, {-0.46, 0.25}, {-0.46, -0.25}, {0.31, -0.25}};
 
+void checkOccupiedCellsAcrossFootprint()
+{
+  using robohack_t5::overlapsCell;
+  assert(overlapsCell(footprint, {-0.20, 0.0}, resolution / 2));
+  assert(overlapsCell(footprint, {0.0, 0.257}, resolution / 2));
+  for (int step = 0; step < 60; ++step) {
+    const double x = step * resolution;
+    assert(!overlapsCell(footprint, {x, -0.31}, resolution / 2));
+    assert(!overlapsCell(footprint, {x, 0.31}, resolution / 2));
+  }
+}
+
 void checkHindKneeClearance()
 {
   FootprintClearance map;
@@ -106,6 +118,7 @@ void checkProgressIntoOpening()
 
 int main()
 {
+  checkOccupiedCellsAcrossFootprint();
   checkHindKneeClearance();
   checkNarrowingPreview();
   checkProgressIntoOpening();

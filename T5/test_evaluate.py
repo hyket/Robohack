@@ -9,7 +9,7 @@ from unittest.mock import patch
 from T5.contact_journal import ContactJournal
 from T5.evaluate import GazeboContacts, action_start_times
 from T5.evaluation_metrics import (
-    STEP_NS, ContactTracker, contact_sample, detection_ids, marker_points, pose_error,
+    STEP_NS, ContactTracker, PoseTracker, contact_sample, detection_ids, marker_points, pose_error,
 )
 
 
@@ -60,7 +60,16 @@ class ContactTest(unittest.TestCase):
             tracker.observe(step * STEP_NS, {PAIR: 5.0})
         report = tracker.report(39 * STEP_NS)
         self.assertEqual(report['status'], 'violation')
-        self.assertEqual(report['violations'][0]['started_ns'], 20 * STEP_NS)
+        self.assertEqual(report['violations'][0]['started_ns'], 19 * STEP_NS)
+
+    def test_contact_duration_clips_both_ends_of_the_window(self):
+        tracker = ContactTracker()
+        tracker.started = STEP_NS
+        for step in range(22):
+            tracker.observe(step * STEP_NS, {PAIR: 5.0})
+        self.assertEqual(tracker.report(20 * STEP_NS)['status'], 'clear')
+        self.assertEqual(tracker.report(21 * STEP_NS)['status'], 'violation')
+        self.assertEqual(tracker.report(21 * STEP_NS - 1)['status'], 'clear')
 
     def test_missing_step_leaves_safety_unverified(self):
         tracker = ContactTracker()
@@ -137,6 +146,16 @@ class CriterionTest(unittest.TestCase):
         for step in range(81):
             tracker.observe(step * STEP_NS, {PAIR: 6.0} if 10 <= step < 30 else {})
         self.assertEqual(tracker.report(80 * STEP_NS)['status'], 'clear')
+
+    def test_pose_report_uses_window_and_source_stamp_order(self):
+        tracker = PoseTracker((0.0, 0.0, 0.0))
+        tracker.observe(0, 100 * STEP_NS, (0.0, 0.0, 0.0))
+        tracker.observe(0, 50 * STEP_NS, (1.0, 0.0, 0.0))
+        report = tracker.report(75 * STEP_NS, 0)
+        self.assertTrue(report['pose_coverage'])
+        self.assertEqual(report['goal_points'], 0)
+        self.assertEqual(report['final_pose']['sim_ns'], 50 * STEP_NS)
+        self.assertEqual(tracker.report(100 * STEP_NS, 0)['goal_points'], 15)
 
     def test_yaw_wraparound(self):
         distance, yaw = pose_error((0.3, 0.4, math.radians(175)), (0, 0, math.radians(-175)))

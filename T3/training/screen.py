@@ -4,7 +4,6 @@
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
-from hashlib import sha256
 import json
 import math
 import os
@@ -19,6 +18,7 @@ T3 = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(T3))  # The existing native runner uses sibling imports.
 
 from demo import SPEED_PROFILE, SPEED_PROFILE_DURATION_S, simulator_directory
+from model_catalog import load_policy, sha256, tensor_sha256
 from speed_report import Trajectory, fixed_metrics, profile_metrics
 from straight_metrics import episode_metrics
 
@@ -41,19 +41,12 @@ CONFIRM_CASES = (
 )
 FIXED_METRICS = ('rmse_mps', 'abs_bias_mps', 'max_abs_cross_track_m', 'time_to_3m_s')
 PROFILE_METRICS = ('mean_phase_rmse_mps', 'max_abs_cross_track_m')
+TUNING_FIELDS = ('heading_gain', 'tuning', 'forward_boost_mps', 'start_ramp_s', 'lateral_bias_mps')
 
 
 def policy_hashes(path):
-    from policy import WalkTheseWays
-
-    policy = WalkTheseWays(path)
-    digest = sha256()
-    for layers in (policy.adaptation, policy.body):
-        for weight, bias in layers:
-            digest.update(weight.tobytes())
-            digest.update(bias.tobytes())
-    return {'path': str(path), 'file_sha256': sha256(path.read_bytes()).hexdigest(),
-            'tensor_sha256': digest.hexdigest()}
+    return {'path': str(path), 'file_sha256': sha256(path),
+            'tensor_sha256': tensor_sha256(load_policy(path))}
 
 
 def measure(job):
@@ -72,6 +65,7 @@ def measure(job):
                    fall_condition=trace['result']['fall_condition'],
                    safety_rejections=trace['native']['safety_rejections'],
                    first_safety_rejection=trace['native']['first_safety_rejection'],
+                   controller={name: trace['native'][name] for name in TUNING_FIELDS},
                    disturbances_verified=trace['disturbances']['verified'])
         if trace_path is not None:
             import gzip
@@ -328,16 +322,18 @@ def main():
     ranking = sorted((model for model in candidates if candidates[model]['eligible']),
                      key=lambda model: (candidates[model]['mean_fixed_rmse_mps'],
                                         candidates[model]['worst_bin_mean_rmse_mps'], model))
+    tuning = next((row['controller'] for row in baseline_rows if 'controller' in row), {})
     report = {
         'stage': 'confirm' if args.confirm else 'screen', 'native_simulator_revision': SIMULATOR_REVISION,
         'mujoco_version': mujoco.__version__, 'imu_heading_gain': HEADING_GAIN, 'tuning': TUNING,
-        'forward_boost_mps': 0.0 if TUNING == 'stock' else 0.24,
-        'start_ramp_s': 0.0 if TUNING == 'stock' else 0.65,
-        'lateral_bias_mps': 0.0 if TUNING == 'stock' else 0.06,
+        'forward_boost_mps': tuning.get('forward_boost_mps'),
+        'start_ramp_s': tuning.get('start_ramp_s'),
+        'lateral_bias_mps': tuning.get('lateral_bias_mps'),
         'conditions': cases, 'fixed_commands_mps': speeds, 'speed_profile': SPEED_PROFILE,
         'speed_profile_duration_s': SPEED_PROFILE_DURATION_S,
         'thresholds': thresholds, 'baseline': baseline, 'candidates': candidates,
         'ranking': ranking, 'winner': ranking[0] if ranking else None,
+        'selection_status': 'eligible_policy_found' if ranking else 'no_eligible_policy',
         'absolute_target_candidates': [model for model, candidate in candidates.items()
                                        if candidate.get('absolute_target', {}).get('met')],
     }

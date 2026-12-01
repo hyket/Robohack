@@ -1,6 +1,7 @@
 """Run the T3 policy and the existing T2 Safety Block in one Participant."""
 
 from concurrent.futures import ThreadPoolExecutor
+from math import hypot, isfinite
 
 import numpy as np
 import rclpy
@@ -45,10 +46,8 @@ class PolicyNode(Node):
         quaternion = np.array(message.imu_state.quaternion, dtype=np.float32)
         q = np.array([motor.q for motor in motors], dtype=np.float32)
         dq = np.array([motor.dq for motor in motors], dtype=np.float32)
-        if not all(np.isfinite(values).all() for values in (quaternion, q, dq)):
-            self.observation = None
-            return
-        if np.linalg.norm(quaternion) < 0.5:
+        norm = hypot(*quaternion)
+        if not (isfinite(norm) and norm >= 0.5 and np.isfinite(q).all() and np.isfinite(dq).all()):
             self.observation = None
             return
         self.observation = (quaternion, q, dq)

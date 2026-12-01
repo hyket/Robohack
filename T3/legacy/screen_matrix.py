@@ -16,6 +16,7 @@ on numpy + mujoco only.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -236,6 +237,25 @@ def discover_checkpoints(run_dir, iterations):
         npz = run_dir / f'walk_these_ways_it{it}.npz'
         if npz.is_file():
             found[it] = npz
+    final = run_dir / 'walk_these_ways.npz'
+    if final.is_file():
+        kl_stop = run_dir / 'kl-stop.json'
+        validation = run_dir / 'validation-summary.json'
+        if kl_stop.is_file():
+            event = json.loads(kl_stop.read_text(encoding='utf-8'))
+            selected = event.get('last_valid_checkpoint') or ''
+            match = re.fullmatch(r'ac_weights_(\d+)\.pt', Path(selected).name)
+            final_iteration = int(match[1]) if match else None
+        elif validation.is_file():
+            final_iteration = json.loads(validation.read_text(encoding='utf-8'))['selected_iteration']
+        else:
+            final_iteration = max((int(path.stem.rsplit('_', 1)[-1])
+                                   for path in checkpoints.glob('ac_weights_*.pt')
+                                   if re.fullmatch(r'ac_weights_\d+\.pt', path.name)), default=None)
+        if final_iteration is not None:
+            found[final_iteration] = final
+        else:
+            print(f'WARNING: {run_dir.name}: cannot identify the iteration of {final.name}', flush=True)
     return found
 
 
@@ -255,7 +275,7 @@ def main():
     parser.add_argument('checkpoints', nargs='*', type=Path,
                         help='.npz or .pt checkpoint files (auto-converted)')
     parser.add_argument('--runs', nargs='*', type=Path, default=[],
-                        help='run directories; screen checkpoints at --iterations')
+                        help='run directories; screen the listed iterations and the final export')
     parser.add_argument('--iterations', type=int, nargs='+', default=[2, 4, 6, 10],
                         help='iteration checkpoints to screen inside --runs (default 2 4 6 10)')
     parser.add_argument('--gain', type=float, default=2.4,
@@ -281,9 +301,8 @@ def main():
         if missing:
             print(f'WARNING: {run_dir.name}: missing checkpoints for iterations {missing} '
                   f'(save_interval must be 1-2)', flush=True)
-        for it in args.iterations:
-            if it in found:
-                jobs.append((f'{run_dir.name}/it{it}', found[it]))
+        for it, checkpoint in sorted(found.items()):
+            jobs.append((f'{run_dir.name}/it{it}', checkpoint))
 
     print(f"{'variant':<22} {'t3m,s':>7} {'drift,m':>7} {'v0.6':>7} {'v0.2':>7} {'verdict':<8} reasons", flush=True)
     results = []

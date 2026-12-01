@@ -9,7 +9,7 @@ Gazebo RGB → подписка ROS 2 → DICT_4X4_50 → JPEG → окно GTK 
 ```
 
 Для захвата нужны ROS 2 Humble, OpenCV с `cv2.aruco` и NumPy. Они уже есть в
-образе `go1-participant:t5`. Запускайте захват отдельным локальным
+образе Participant из [штатной сборки](../README.md#сборка-и-проверка). Запускайте захват отдельным локальным
 процессом после старта Gazebo Course. Диагностический скрипт остаётся вне
 сборки Participant. Кадр и разметка сохраняются в локальный JPEG.
 
@@ -35,6 +35,7 @@ Gazebo RGB → подписка ROS 2 → DICT_4X4_50 → JPEG → окно GTK 
 ROBOHACK_ROOT=/absolute/path/to/Robohack
 SIM_ROOT=/absolute/path/to/go1-simulator-public
 DOMAIN=151
+PART_IMAGE="${PART_IMAGE:?Set PART_IMAGE to the image from the root build}"
 DDS_XML="$(cat "$SIM_ROOT/user_data/ros2_custom_config_setup/cyclonedds_local.xml")"
 FRAMES="$(mktemp -d)"
 printf 'FRAMES=%s\n' "$FRAMES"
@@ -42,7 +43,7 @@ printf 'FRAMES=%s\n' "$FRAMES"
 docker run --rm --pull never --network host --user "$(id -u):$(id -g)" \
   -e ROS_DOMAIN_ID="$DOMAIN" -e CYCLONEDDS_URI="$DDS_XML" -e ROS_LOG_DIR=/preview/ros-log \
   -v "$ROBOHACK_ROOT/T5:/src:ro" -v "$FRAMES:/preview" \
-  --entrypoint bash go1-participant:t5 \
+  --entrypoint bash "$PART_IMAGE" \
   -c 'source /opt/ros/humble/setup.bash
     exec python3 /src/aruco_preview.py capture --camera camera --output /preview/frame.jpg'
 ```
@@ -60,9 +61,10 @@ docker run --rm --pull never --network host --user "$(id -u):$(id -g)" \
 
 ```bash
 ROBOHACK_ROOT=/absolute/path/to/Robohack
-SIM=robohack-t5-b2-sim
-PART_ROOT=/var/tmp/robohack-t5-full-928f886d/full-b2-010timeout/participant/rootfs
-DDS_XML="$(sudo cat /var/tmp/robohack-gpu.6ykcp4Kh/upper/etc/robohack-benchmark-dds.xml)"
+SIM=simulator-container-name
+PART_ROOT=/absolute/path/to/participant/rootfs
+DDS_CONFIG=/absolute/path/to/cyclonedds.xml
+DDS_XML="$(cat "$DDS_CONFIG")"
 DOMAIN=181
 FRAMES="$(mktemp -d)"
 install -m 644 "$ROBOHACK_ROOT/T5/"{aruco_preview,aruco_node}.py "$FRAMES/"

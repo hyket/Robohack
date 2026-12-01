@@ -138,7 +138,7 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
         stamp = now_ns / NS_PER_S
         q = data.qpos[q_addresses]
         dq = data.qvel[dq_addresses]
-        episode.record(stamp, data.qpos[:7].tolist(), q.tolist())
+        episode.record_ns(now_ns, data.qpos[:7].tolist(), q.tolist())
         if episode.result is not None:
             break
 
@@ -189,8 +189,11 @@ def run_scenario(scenario, weights, gain, *, command_changes=None, profile_durat
             'simulator_revision': SIMULATOR_REVISION,
             'mujoco_version': mujoco.__version__,
             'checkpoint': weights.name,
-            'heading_gain': gain,
+            'heading_gain': controller.heading_gain,
             'tuning': tuning,
+            'forward_boost_mps': controller.forward_boost,
+            'start_ramp_s': controller.start_ramp_ns / NS_PER_S,
+            'lateral_bias_mps': controller.lateral_bias,
             'physics_step_s': tick_ns / NS_PER_S,
             'safety_validation_latency_s': (
                 control_intervals_ns[0] / NS_PER_S if len(set(control_intervals_ns)) == 1 else None

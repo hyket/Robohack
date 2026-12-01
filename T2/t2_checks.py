@@ -5,7 +5,7 @@ import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from itertools import pairwise, product
-from math import degrees, radians
+from math import ceil, degrees, radians
 from time import monotonic
 from types import SimpleNamespace
 
@@ -203,6 +203,33 @@ def collision_test(guard):
     print(f"MuJoCo: {guard.describe(hit, 'середина тестового перехода')}.", flush=True)
 
 
+def between_samples_test(guard):
+    # Сдвиг углов FR_hip и FL_thigh в обеих позах даёт пограничный пик между пробами.
+    offset = np.zeros(len(JOINT_NAMES))
+    offset[0] = -0.01
+    offset[4] = 0.01654
+    start, end = [
+        tuple(map(float, np.float32(np.array(pose) + offset)))
+        for pose in (COLLISION_START, COLLISION_END)
+    ]
+    changes = tuple(b - a for a, b in zip(start, end))
+    segments = ceil(max(map(abs, changes)) / radians(0.1))
+
+    def pose_at(fraction):
+        return tuple(a + fraction * change for a, change in zip(start, changes))
+
+    if any(guard.pose_collision(pose_at(i / segments)) for i in range(segments + 1)):
+        raise RuntimeError("Контрпример должен проходить исходную сетку 0,1°.")
+    hit = guard.pose_collision(pose_at(21.5 / segments))
+    if hit is None:
+        raise RuntimeError("Контрпример должен давать проникновение >1 мм между пробами.")
+
+    checked, error = CommandFilter(guard).prepare(sample_command(test_message_type, end), start)
+    if checked is not None or not error or "самоколлизия" not in error:
+        raise RuntimeError("Фильтр пропустил пограничную коллизию между пробами исходной сетки.")
+    print(f"MuJoCo: {guard.describe(hit, 'между пробами исходной сетки')}.", flush=True)
+
+
 def verify_hold(message, accepted):
     count = len(JOINT_NAMES)
     for motor, previous in zip(message.motor_cmd[:count], accepted.motor_cmd[:count]):
@@ -224,6 +251,7 @@ class ManualWorker:
 
     def submit(self, check, *args):
         future = Future()
+        future.set_running_or_notify_cancel()
         self.jobs.append((future, check, args))
         return future
 
@@ -342,6 +370,30 @@ def background_logic_test(guard):
         "Фоновая проверка: таймер продолжает публикацию и удержание при задержке MuJoCo.",
         flush=True,
     )
+
+
+def clock_reset_logic_test(guard):
+    worker = ManualWorker()
+    stream = CommandStream(test_message_type, guard, worker)
+    old = sample_command(test_message_type)
+    old.motor_cmd[0].tau = 6.0
+    stream.receive(old, 1_000_000_000)
+    initial = publish_at(stream, 1_000_000_000)
+    stream.receive(sample_command(test_message_type), 1_000_000_000)
+
+    stream.reset_clock()
+    if stream.pending is not None or not verify_hold(publish_at(stream, 990_000_000), initial):
+        raise RuntimeError("При откате часов должна исчезнуть ожидающая проверку команда.")
+    new = sample_command(test_message_type)
+    new.motor_cmd[0].tau = 7.0
+    stream.receive(new, 990_000_000)
+    worker.finish()
+    if not verify_hold(publish_at(stream, 1_000_000_000), initial):
+        raise RuntimeError("После возврата часов опубликован результат прежней проверки.")
+    worker.finish()
+    if publish_at(stream, 1_010_000_000) is not new:
+        raise RuntimeError("После отката часов не принята новая проверенная команда.")
+    print("Откат /clock: ожидающая цель и результат прежней проверки отброшены.", flush=True)
 
 
 class SimulatorClockGap(RuntimeError):
@@ -483,11 +535,12 @@ def test_ros_exchange(executor, probe, message_type):
     print(f"OK — 5 секунд симуляции: {summary}.", flush=True)
 
 
-def test_clock_publication(executor, probe, message_type, output_topic):
+def test_clock_publication(executor, probe, message_type, safety_block, input_topic, output_topic):
     from rosgraph_msgs.msg import Clock as ClockMessage
 
     received = []
     clock_pub = probe.create_publisher(ClockMessage, "/clock", 10)
+    sender = probe.create_publisher(message_type, input_topic, 10)
     probe.create_subscription(message_type, output_topic, received.append, 10)
 
     def set_sim_time(milliseconds):
@@ -498,9 +551,27 @@ def test_clock_publication(executor, probe, message_type, output_topic):
 
     spin_until(
         executor,
-        lambda: clock_pub.get_subscription_count() > 0 and probe.count_publishers(output_topic) > 0,
+        lambda: all(
+            (
+                # Подписки проверяемого узла и источника времени ROS.
+                clock_pub.get_subscription_count() >= 2,
+                sender.get_subscription_count(),
+                probe.count_publishers(output_topic),
+            )
+        ),
         10.0,
-        "Не обнаружены узел Safety Block или подписка на /clock.",
+        "Не обнаружены выход или подписки Safety Block.",
+    )
+    if safety_block.get_parameter("use_sim_time").value is not True:
+        raise RuntimeError("У Safety Block должен быть включён use_sim_time.")
+    early = sample_command(message_type)
+    early.crc = 101
+    sender.publish(early)
+    spin_until(
+        executor,
+        lambda: safety_block.stream.pending is not None,
+        3.0,
+        "Команда не пришла до первого /clock.",
     )
     set_sim_time(1000)
     spin_until(
@@ -520,6 +591,12 @@ def test_clock_publication(executor, probe, message_type, output_topic):
     if len(received) != 1:
         raise RuntimeError("Лишняя публикация в уже обработанном интервале /clock.")
 
+    spin_until(
+        executor,
+        lambda: safety_block.stream.checking is not None and safety_block.stream.checking[0].done(),
+        3.0,
+        "После первого /clock команда не дошла до проверки.",
+    )
     set_sim_time(1020)
     spin_until(
         executor,
@@ -527,7 +604,16 @@ def test_clock_publication(executor, probe, message_type, output_topic):
         3.0,
         "Публикация не возобновилась при продвижении /clock.",
     )
-    print("OK — выход следует за /clock: пауза, повтор и возобновление проверены.", flush=True)
+    if received[-1].crc != early.crc:
+        raise RuntimeError("Команда до первой отметки /clock не опубликована.")
+    set_sim_time(990)
+    spin_until(executor, lambda: len(received) >= 3, 3.0, "Нет публикации после отката /clock.")
+    if not verify_hold(received[-1], received[-2]):
+        raise RuntimeError("После отката /clock выход должен удерживать последнюю цель.")
+    print(
+        "OK — use_sim_time, команда до первого /clock, пауза, повтор, возобновление и откат.",
+        flush=True,
+    )
 
 
 def run_ros_test(clock_test):
@@ -546,11 +632,12 @@ def run_ros_test(clock_test):
             test_ros_exchange(executor, probe, LowCmd)
             return
 
+        input_topic = "/t2_test/lowcmd_bare"
         output_topic = "/t2_test/lowcmd"
         remapping = [
             "--ros-args",
             "-r",
-            "/lowcmd_bare:=/t2_test/lowcmd_bare",
+            f"/lowcmd_bare:={input_topic}",
             "-r",
             f"/lowcmd:={output_topic}",
         ]
@@ -558,7 +645,7 @@ def run_ros_test(clock_test):
             safety_block = create_safety_block(worker, cli_args=remapping)
             nodes.append(safety_block)
             executor.add_node(safety_block)
-            test_clock_publication(executor, probe, LowCmd, output_topic)
+            test_clock_publication(executor, probe, LowCmd, safety_block, input_topic, output_topic)
     finally:
         executor.shutdown()
         for node in reversed(nodes):
@@ -573,8 +660,10 @@ def run_check(option):
     elif option == "--collision-test":
         guard = load_collision_guard()
         collision_test(guard)
+        between_samples_test(guard)
         stream_logic_test(guard)
         background_logic_test(guard)
+        clock_reset_logic_test(guard)
     else:
         try:
             run_ros_test(clock_test=option == "--clock-test")

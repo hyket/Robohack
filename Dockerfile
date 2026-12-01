@@ -29,9 +29,6 @@ RUN python3 -m pip install --no-cache-dir --no-deps --only-binary=:all: \
     --require-hashes -r /opt/t2/requirements.lock
 COPY --from=unitree_interfaces /opt/unitree /opt/unitree
 COPY T2/model/ /opt/t2/model/
-COPY T2/safety_block.py T2/collision_guard.py \
-    T2/t2_collision_pairs.csv /opt/t2/
-COPY T2/NOTICE-go1-MIT.txt T2/vendor/NOTICE-unitree-BSD.txt /usr/local/share/doc/t2/
 
 FROM participant_base AS t3_checkpoint
 WORKDIR /weights
@@ -81,6 +78,9 @@ RUN source /opt/ros/humble/setup.bash \
         --install-base /opt/t5_plugins --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 
 FROM t5_dependencies
+COPY T2/safety_block.py T2/collision_guard.py \
+    T2/t2_collision_pairs.csv /opt/t2/
+COPY T2/README.md /usr/local/share/doc/t2/
 COPY --from=t5_plugins /opt/t5_plugins /opt/t5_plugins
 COPY T4/core.py T4/node.py /opt/t4/
 COPY T5/aruco_node.py T5/cmd_vel_guard.py T5/t5.launch.py T5/nav2_params.yaml \
