@@ -6,17 +6,28 @@
 
 Следующий шаг — разобрать сохранённые `heading-corridor-costmap.jsonl`, `heading-corridor-dwb.jsonl`, `heading-corridor-trace.jsonl` и `heading-corridor-participant.log` в `/home/vadim/Robohack-t5-diagnostics/`. Сопоставить момент отказа с локальной картой, позой, контуром и прогнозом траекторий. В последних выборках DWB отклонил все 1444 траектории. Точная причина отказа и физические контакты пока не установлены.
 
+1 декабря проверены журналы этого прогона. На 99.005 с направление первых 0.55 м локального участка маршрута отличалось от курса по одометрии примерно на 11°. В журнале поведения есть отказ выравнивания и затем отказ отхода назад. Файл `heading-corridor-costmap.jsonl` пуст, поэтому восстановить клетки под контуром в момент отказа по нему невозможно.
+
+В сборке `robohack-t5:pivot-recovery` приоритет отдан повороту на месте с последующим продвижением на 0.16 м. Проверяются оба этапа по локальной карте. После поворота поза обновляется, а траектория движения вперёд проверяется повторно. При малом отклонении корпуса от маршрута дерево также отправляет действие восстановления.
+
+Сборка и `ping` без сети прошли. Прогон с этой сборкой остановлен по просьбе пользователя. До остановки Nav2 выбрал диагональный шаг назад с поворотом, а цель оставалась недостигнутой. В предыдущем прогоне около `(15.91, -0.12)` м центр Go1 был в клетке со стоимостью 182, а граница настроенного контура касалась клетки 254, помеченной препятствием. Это указывает на ограничение по контуру на сохранённой карте. Физический запас при повороте требует проверки с учётом размаха лап. Логи и записи находятся в `/home/vadim/Robohack-t5-diagnostics/` под именами `corridor-recovery-*` и `pivot-recovery-*`.
+
 ### Повторить короткий прогон в коридоре с окном Gazebo
 
-На той же машине открой терминал в графическом сеансе. Запусти симулятор на публичной трассе шириной 1 м с тем же стартом, lockstep и пятью камерами.
+На той же машине открой терминал в графическом сеансе. Первые команды создают временный файл авторизации X11 для окна Gazebo. Симулятор запускается на публичной трассе шириной 1 м с тем же стартом, lockstep и пятью камерами.
 
 ```bash
 cd /home/vadim/go1-simulator-public
+auth_dir=$(mktemp -d /tmp/t5-corridor-xauth.XXXXXXXX)
+xauth nlist "${DISPLAY:-:0}" | sed 's/^..../ffff/' | xauth -f "$auth_dir/Xauthority" nmerge -
+test -s "$auth_dir/Xauthority"
+chmod 644 "$auth_dir/Xauthority"
 SIM_IMAGE=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0 \
 ROS_DOMAIN_ID=151 GO1_DDS_LOCAL=1 \
 GO1_SIM_CYCLONEDDS_URI=file:///home/ros/ros2_custom_config_setup/cyclonedds_local.xml \
 docker compose -p robohack-heading -f docker-compose.yml run --rm --no-deps \
-  --pull never -d --name robohack-heading-sim course \
+  --pull never -d --name robohack-heading-sim \
+  -v "$auth_dir/Xauthority:/tmp/t5-xauthority:ro" -e XAUTHORITY=/tmp/t5-xauthority course \
   ros2 launch go1_simulation scenario.launch.py scenario:=course width:=1.0 \
   gui:=true lockstep:=true cameras:=true auto_goal:=false \
   start_x:=14.75 start_y:=-1.2 start_yaw:=1.57
@@ -25,7 +36,7 @@ docker run --rm --pull never --network host --cap-drop ALL \
   --security-opt no-new-privileges --name robohack-heading-participant \
   -e ROS_DOMAIN_ID=151 \
   -e CYCLONEDDS_URI="$(cat user_data/ros2_custom_config_setup/cyclonedds_local.xml)" \
-  -d robohack-t5:path-heading T5
+  -d robohack-t5:pivot-recovery T5
 ```
 
 Дождись сообщений `ГОТОВ К ДВИЖЕНИЮ` в первом контейнере и `Managed nodes are active` во втором. Если команда ничего не вывела, подожди и проверь ещё раз.
@@ -42,6 +53,8 @@ docker exec robohack-heading-participant bash -c \
   'source /opt/ros/humble/setup.bash && ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose "{pose: {header: {frame_id: map}, pose: {position: {x: 1.202, y: -3.049}, orientation: {z: -0.706825, w: 0.707388}}}}"'
 
 docker stop --timeout 5 robohack-heading-participant robohack-heading-sim
+rm -- "$auth_dir/Xauthority"
+rmdir -- "$auth_dir"
 ```
 
 ### Запустить полную публичную трассу с обычного старта
@@ -49,7 +62,7 @@ docker stop --timeout 5 robohack-heading-participant robohack-heading-sim
 ```bash
 cd /home/vadim/go1-simulator-public
 python3 run_local.py --task T5 --course-width 1.0 --domain 151 --gui \
-  --participant-image robohack-t5:path-heading \
+  --participant-image robohack-t5:pivot-recovery \
   --sim-image registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
 ```
 
@@ -57,7 +70,7 @@ python3 run_local.py --task T5 --course-width 1.0 --domain 151 --gui \
 
 ```bash
 cd /home/vadim/Robohack-t5
-docker buildx build --platform linux/amd64 --load -t robohack-t5:path-heading .
+docker buildx build --platform linux/amd64 --load -t robohack-t5:pivot-recovery .
 ```
 
 ## Исходное состояние на 28 ноября

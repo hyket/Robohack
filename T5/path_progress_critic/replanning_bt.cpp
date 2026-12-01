@@ -132,6 +132,7 @@ public:
       saved.goal != goal || saved.path.poses.size() < 2 || saved.path.header.frame_id.empty() ||
       !nav2_util::getCurrentPose(pose, *tf_, saved.path.header.frame_id, "trunk", 0.1))
     {
+      RCLCPP_DEBUG(node_->get_logger(), "Skipping path recovery: no current path or robot pose");
       should_send_goal_ = false;
       return;
     }
@@ -165,10 +166,11 @@ public:
 
     const double heading = std::atan2(to.y - from.y, to.x - from.x);
     const double error = std::remainder(heading - tf2::getYaw(pose.pose.orientation), 2.0 * M_PI);
-    if (!std::isfinite(error) || std::abs(error) < 0.15) {
+    if (!std::isfinite(error)) {
       should_send_goal_ = false;
       return;
     }
+    // Even when aligned, a short checked translation can clear a blocked path.
     goal_.target_yaw = error;
     goal_.time_allowance = rclcpp::Duration::from_seconds(30.0);
     increment_recovery_count();

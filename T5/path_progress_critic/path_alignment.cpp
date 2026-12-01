@@ -16,6 +16,7 @@ using nav2_behaviors::Status;
 class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Spin>
 {
   using Pose = geometry_msgs::msg::Pose2D;
+  static constexpr double forward_step_ = 0.16;
 
   static double angleDifference(double target, double current)
   {
@@ -60,57 +61,87 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
     if (!std::isfinite(goal->target_yaw) || !readPose(current)) {
       return Status::FAILED;
     }
-    initial_heading_ = current.theta;
     deadline_ = clock_->now() + rclcpp::Duration(goal->time_allowance);
+    advance_after_turn_ = false;
     // A route that doubles back must not trigger an about-face in a tight passage.
     const double requested_turn = std::clamp(angleDifference(goal->target_yaw, 0.0), -0.75, 0.75);
-    if (selectManeuver(current, requested_turn)) {
+    if (selectTurnAndAdvance(current, requested_turn)) {
       return Status::SUCCEEDED;
     }
 
-    // A partial turn can improve the next approach when the full turn is blocked.
-    for (const double partial : {0.55, 0.30}) {
-      if (std::abs(requested_turn) > partial + 0.08 &&
-        selectManeuver(current, std::copysign(partial, requested_turn)))
+    // Test smaller turns and both sides of the route before moving away from it.
+    const double sign = std::copysign(1.0, requested_turn);
+    for (const double angle : {0.18, 0.30, 0.55, 0.75}) {
+      if (selectTurnAndAdvance(current, sign * angle) ||
+        selectTurnAndAdvance(current, -sign * angle))
       {
         return Status::SUCCEEDED;
       }
     }
-    RCLCPP_WARN(logger_, "No collision-free path alignment maneuver");
-    return Status::FAILED;
+    if (std::abs(requested_turn) >= 0.15) {
+      target_heading_ = current.theta + requested_turn;
+      if (selectTranslation(current, true)) {
+        return Status::SUCCEEDED;
+      }
+    }
+    target_heading_ = current.theta;
+    return selectTranslation(current, false) ? Status::SUCCEEDED : Status::FAILED;
   }
 
-  bool selectManeuver(const Pose & current, double angle)
+  static Pose forwardTarget(const Pose & pose)
   {
-    target_heading_ = current.theta + angle;
-    Pose turn = current;
-    turn.theta = target_heading_;
-    if (isSweepClear(current, turn)) {
-      translating_ = false;
-      RCLCPP_INFO(logger_, "Aligning in place: %.2f rad", angle);
-      return true;
-    }
+    Pose target = pose;
+    target.x += forward_step_ * std::cos(pose.theta);
+    target.y += forward_step_ * std::sin(pose.theta);
+    return target;
+  }
 
+  bool selectTurnAndAdvance(const Pose & current, double angle)
+  {
+    Pose turn = current;
+    turn.theta += angle;
+    if (!isSweepClear(current, turn) || !isSweepClear(turn, forwardTarget(turn))) {
+      return false;
+    }
+    target_heading_ = turn.theta;
+    translating_ = false;
+    advance_after_turn_ = true;
+    RCLCPP_INFO(logger_, "Path recovery: turn in place %.2f rad, then move forward %.2f m",
+      angle, forward_step_);
+    return true;
+  }
+
+  bool selectTranslation(const Pose & current, bool turn_after_translation)
+  {
     const double cos_yaw = std::cos(current.theta);
     const double sin_yaw = std::sin(current.theta);
-    // Search both sides and behind the robot. Use the nearest position with room to turn.
     constexpr double diagonal = 0.7071067811865476;
-    constexpr std::array<std::array<double, 2>, 5> directions{{
-      {0.0, -1.0}, {0.0, 1.0}, {-1.0, 0.0}, {-diagonal, -diagonal}, {-diagonal, diagonal}}};
+    constexpr std::array<std::array<double, 2>, 8> directions{{
+      {1.0, 0.0}, {diagonal, -diagonal}, {diagonal, diagonal},
+      {0.0, -1.0}, {0.0, 1.0}, {-diagonal, -diagonal}, {-diagonal, diagonal}, {-1.0, 0.0}}};
     for (const double distance : {0.10, 0.16, 0.22, 0.28}) {
       for (const auto & direction : directions) {
         Pose offset = current;
         offset.x += distance * (direction[0] * cos_yaw - direction[1] * sin_yaw);
         offset.y += distance * (direction[0] * sin_yaw + direction[1] * cos_yaw);
-        turn = offset;
+        Pose turn = offset;
         turn.theta = target_heading_;
-        if (isSweepClear(current, offset) && isSweepClear(offset, turn)) {
+        if (isSweepClear(current, offset) &&
+          (!turn_after_translation || isSweepClear(offset, turn)))
+        {
           translation_target_ = offset;
           translating_ = true;
-          RCLCPP_INFO(logger_, "Making %.2f m of room before turning %.2f rad", distance, angle);
+          turn_after_translation_ = turn_after_translation;
+          RCLCPP_INFO(
+            logger_, "Path recovery translation: forward %.2f m, lateral %.2f m, turn %.2f rad",
+            distance * direction[0], distance * direction[1],
+            angleDifference(target_heading_, current.theta));
           return true;
         }
       }
+    }
+    if (!turn_after_translation) {
+      RCLCPP_WARN(logger_, "No collision-free path recovery translation");
     }
     return false;
   }
@@ -129,7 +160,10 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
       const double dy = translation_target_.y - current.y;
       const double distance = std::hypot(dx, dy);
       if (distance > 0.025) {
-        if (!isSweepClear(current, translation_target_)) {
+        Pose translation = translation_target_;
+        translation.theta = current.theta;
+        if (!isSweepClear(current, translation)) {
+          RCLCPP_WARN(logger_, "Path recovery translation is now blocked");
           stopRobot();
           return Status::FAILED;
         }
@@ -138,18 +172,24 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
         const double sin_yaw = std::sin(current.theta);
         cmd.linear.x = speed * (dx * cos_yaw + dy * sin_yaw) / distance;
         cmd.linear.y = speed * (-dx * sin_yaw + dy * cos_yaw) / distance;
-        cmd.angular.z = std::clamp(angleDifference(initial_heading_, current.theta), -0.12, 0.12);
         vel_pub_->publish(cmd);
         return Status::RUNNING;
       }
       translating_ = false;
       stopRobot();
-      return Status::RUNNING;
+      return turn_after_translation_ ? Status::RUNNING : Status::SUCCEEDED;
     }
 
     const double error = angleDifference(target_heading_, current.theta);
-    if (std::abs(error) <= 0.08) {
+    if (std::abs(error) <= (advance_after_turn_ ? 0.04 : 0.08)) {
       stopRobot();
+      if (advance_after_turn_) {
+        translation_target_ = forwardTarget(current);
+        advance_after_turn_ = false;
+        translating_ = true;
+        turn_after_translation_ = false;
+        return Status::RUNNING;
+      }
       return Status::SUCCEEDED;
     }
     Pose turn = current;
@@ -164,8 +204,9 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
   }
 
   bool translating_ = false;
+  bool turn_after_translation_ = false;
+  bool advance_after_turn_ = false;
   Pose translation_target_;
-  double initial_heading_ = 0.0;
   double target_heading_ = 0.0;
   rclcpp::Time deadline_{0, 0, RCL_ROS_TIME};
 };
