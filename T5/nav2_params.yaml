@@ -199,7 +199,8 @@ local_costmap:
       height: 3
       # The padded footprint can have only a few cm of clearance on either side.
       resolution: 0.025
-      footprint: '[[0.36, 0.21], [0.31, 0.26], [-0.31, 0.26], [-0.36, 0.21], [-0.36, -0.21], [-0.31, -0.26], [0.31, -0.26], [0.36, -0.21]]'
+      # The walking Go1's bent hind knees project farther behind trunk than its front feet project ahead.
+      footprint: '[[0.30, 0.24], [-0.45, 0.24], [-0.45, -0.24], [0.30, -0.24]]'
       footprint_padding: 0.01
       plugins:
       - voxel_layer
@@ -242,7 +243,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: trunk
       use_sim_time: true
-      footprint: '[[0.36, 0.21], [0.31, 0.26], [-0.31, 0.26], [-0.36, 0.21], [-0.36, -0.21], [-0.31, -0.26], [0.31, -0.26], [0.36, -0.21]]'
+      footprint: '[[0.30, 0.24], [-0.45, 0.24], [-0.45, -0.24], [0.30, -0.24]]'
       footprint_padding: 0.01
       resolution: 0.05
       track_unknown_space: true

@@ -16,11 +16,15 @@ int main()
   const double resolution = 0.025;
   const double margin = 0.10;
   const double lane_y = -0.175;
-  std::vector<Point> footprint{{0.37, 0.22}, {0.32, 0.27}, {-0.32, 0.27}, {-0.37, 0.22},
-    {-0.37, -0.22}, {-0.32, -0.27}, {0.32, -0.27}, {0.37, -0.22}};
+  std::vector<Point> footprint{{0.31, 0.25}, {-0.46, 0.25}, {-0.46, -0.25}, {0.31, -0.25}};
   FootprintClearance map;
   map.setFootprint(footprint, resolution);
   assert(map.shortfall({0.0, 0.0}, 0.0, margin) == 0.0);
+  // The same obstacle overlaps the hind-knee envelope only when the robot faces away from it.
+  map.obstacles.push_back({-0.44, 0.0});
+  assert(map.shortfall({0.0, 0.0}, 0.0, margin) > margin);
+  assert(map.shortfall({0.0, 0.0}, std::acos(-1.0), margin) == 0.0);
+  map.obstacles.clear();
   for (int i = -40; i <= 80; ++i) {
     map.obstacles.push_back({i * resolution, -0.50});
     map.obstacles.push_back({i * resolution, 0.50});
