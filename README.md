@@ -6,15 +6,17 @@
 
 ## Сборка и проверка
 
-Выполните из корня репозитория в shell с `pipefail`. `git archive` берёт исходники конкретного коммита `main`, поэтому локальные отчёты и результаты можно оставить в рабочем каталоге. При сборке нужны Docker Buildx и доступ к репозиториям пакетов. Во время `ping` сеть отключена.
+Выполните из корня репозитория. Временная рабочая копия берёт исходники из конкретного коммита `main`, поэтому локальные отчёты и результаты можно оставить в основном каталоге. При сборке нужны Docker Buildx и доступ к репозиториям пакетов. Во время `ping` сеть отключена.
 
 ```bash
-set -o pipefail
 COMMIT=$(git rev-parse --verify main)
-PART_IMAGE="go1-participant:main-${COMMIT:0:12}"
-git archive --format=tar "$COMMIT" | docker buildx build \
+PART_IMAGE="go1-participant:main-$(git rev-parse --short=12 "$COMMIT")"
+BUILD_ROOT=$(mktemp -d)
+git worktree add --detach "$BUILD_ROOT" "$COMMIT"
+docker buildx build \
   --platform linux/amd64 --provenance=false --load \
-  --label "org.opencontainers.image.revision=$COMMIT" --tag "$PART_IMAGE" -
+  --label "org.opencontainers.image.revision=$COMMIT" --tag "$PART_IMAGE" "$BUILD_ROOT"
+git worktree remove "$BUILD_ROOT"
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' "$PART_IMAGE"
 time docker run --rm --pull never --platform linux/amd64 --network none \
   --cap-drop ALL --security-opt no-new-privileges \
