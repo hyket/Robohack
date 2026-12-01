@@ -20,7 +20,7 @@ flowchart LR
     S -->|/lowcmd| M
 ```
 
-[Participant](T3/participant.py) читает `Twist` и `LowState`, использует симуляционное время и публикует цели в порядке Unitree. [Контроллер](T3/controller.py) корректирует курс по кватерниону из `LowState`. [Политика](T3/policy.py) выдаёт цели для 12 суставов. [Safety Block](T2/t2_checked/safety_block.py) проверяет шаг, диапазон и самоколлизии перед публикацией `LowCmd`. Режим `T3` использует веса `v6-last-two-8` по умолчанию. [Запуск и веса](T3/README.md)
+[Participant](T3/participant.py) читает `Twist` и `LowState`, использует симуляционное время и публикует цели в порядке Unitree. [Контроллер](T3/controller.py) корректирует курс по кватерниону из `LowState`. [Политика](T3/policy.py) выдаёт цели для 12 суставов. [Safety Block](T2/t2_checked/safety_block.py) проверяет шаг, диапазон и самоколлизии перед публикацией `LowCmd`. Режим `T3` использует `B.R.U.T.npz` (модель `v6-last-two-8`) по умолчанию. [Запуск и веса](T3/README.md)
 
 ## T4 и T5 · одометрия, карта и управление
 

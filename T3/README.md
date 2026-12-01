@@ -4,7 +4,7 @@
 
 ## Финальный образ
 
-**B.R.U.T.** — рабочее имя чемпиона `v6-last-two-8`: дистиллят `v0-ppo-control-200` (fine-tune двух последних слоёв, Huber, 8 эпох, учитель — `v0` с проверенным тюнингом в публичном MuJoCo). Имя файла весов и `model_id` в артефактах обучения остаются `v6-last-two-8` — это идентификатор для сверки SHA-256 с журналами, B.R.U.T. — имя модели в доках и образе. Базовая походка — [Walk These Ways](https://github.com/Improbable-AI/walk-these-ways) (MIT), [происхождение стоковых весов](checkpoints/README.md).
+**B.R.U.T.** — рабочее имя чемпиона `v6-last-two-8`: дистиллят `v0-ppo-control-200` (fine-tune двух последних слоёв, Huber, 8 эпох, учитель — `v0` с проверенным тюнингом в публичном MuJoCo). Для сборки используется файл `B.R.U.T.npz`. Идентификатор `v6-last-two-8` позволяет сверить веса с журналами обучения. Базовая походка — [Walk These Ways](https://github.com/Improbable-AI/walk-these-ways) (MIT), [происхождение стоковых весов](checkpoints/README.md).
 
 ```bash
 bash T3/build_final.sh          # образ t3:latest, чемпион B.R.U.T. (v6-last-two-8)
@@ -72,7 +72,7 @@ python3 T3/demo.py series "$SIM_ROOT/run_local.py" --sim-image "$SIM_IMAGE" \
 MUJOCO_GL=egl T3_FORWARD_BOOST_MPS=0.10 T3_LATERAL_BIAS_MPS=0 \
   python3 T3/stress_native.py \
   --manifest T3/stress_cases.json \
-  --weights T3/checkpoints/v6-last-two-8.npz --tuning validated \
+  --weights T3/checkpoints/B.R.U.T.npz --tuning validated \
   --output output/t3-training/brut-stress-$(date +%s)
 ```
 

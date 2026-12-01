@@ -24,6 +24,7 @@ from straight_metrics import episode_metrics
 
 
 MODEL_ID = re.compile(r'v[0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*')
+MODEL_FILE_IDS = {'B.R.U.T.npz': 'v6-last-two-8'}
 HEADING_GAIN = 2.4
 TUNING = os.environ.get('T3_SCREEN_TUNING', 'stock')
 if TUNING not in ('stock', 'validated'):
@@ -230,7 +231,8 @@ def nonnegative_float(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, required=True, help='shared v0-ppo-control-200 NPZ')
-    parser.add_argument('--candidates', type=Path, required=True, help='directory with top-level <model-id>.npz files')
+    parser.add_argument('--candidates', type=Path, required=True,
+                        help='directory with top-level <model-id>.npz files or B.R.U.T.npz')
     parser.add_argument('--output', type=Path, required=True, help='new directory for summary.json and optional traces')
     parser.add_argument('--limit', type=positive_int, help='cap simulations to this many valid, distinct candidates in filename order')
     parser.add_argument('--workers', type=positive_int, default=min(4, os.cpu_count() or 1))
@@ -271,11 +273,14 @@ def main():
         baseline = policy_hashes(baseline_path)
     except invalid_policy as exc:
         parser.error(f'invalid baseline: {exc}')
-    seen = {baseline['tensor_sha256']: baseline_path.stem}
+    baseline_id = MODEL_FILE_IDS.get(baseline_path.name, baseline_path.stem)
+    seen = {baseline['tensor_sha256']: baseline_id}
     candidates = {}
     selected = []
     for path in paths:
-        model = path.stem
+        model = MODEL_FILE_IDS.get(path.name, path.stem)
+        if model in candidates:
+            parser.error(f'multiple candidate files for {model}')
         path = path.absolute()
         candidate = {'path': str(path), 'eligible': False, 'vetoes': []}
         candidates[model] = candidate
@@ -293,7 +298,7 @@ def main():
         elif args.limit is not None and len(selected) >= args.limit:
             candidate['vetoes'].append({'reason': 'not evaluated due to --limit'})
         else:
-            selected.append(path)
+            selected.append((model, path))
             seen[digest] = model
 
     speeds = CONFIRM_SPEEDS if args.confirm else SCREEN_SPEEDS
@@ -307,7 +312,7 @@ def main():
     traces = args.output.resolve() / 'traces' if args.keep_traces else None
     executor = ProcessPoolExecutor(max_workers=args.workers) if args.workers > 1 else nullcontext()
     with executor as pool:
-        print(f'Evaluating baseline {baseline_path.stem}', flush=True)
+        print(f'Evaluating baseline {baseline_id}', flush=True)
         baseline_rows = evaluate(pool, baseline_path, cases, speeds, traces / 'baseline' if traces else None)
         baseline.update(summarize(baseline_rows), episodes=baseline_rows)
         baseline['vetoes'] = [
@@ -315,10 +320,10 @@ def main():
             for row in baseline_rows for reason in episode_vetoes(row)
         ]
         baseline['absolute_target'] = absolute_target(baseline, not baseline['vetoes'])
-        for path in selected:
-            print(f'Evaluating {path.stem}', flush=True)
-            rows = evaluate(pool, path, cases, speeds, traces / path.stem if traces else None)
-            candidates[path.stem].update(compare(rows, baseline_rows, **thresholds), episodes=rows)
+        for model, path in selected:
+            print(f'Evaluating {model}', flush=True)
+            rows = evaluate(pool, path, cases, speeds, traces / model if traces else None)
+            candidates[model].update(compare(rows, baseline_rows, **thresholds), episodes=rows)
 
     ranking = sorted((model for model in candidates if candidates[model]['eligible']),
                      key=lambda model: (candidates[model]['mean_fixed_rmse_mps'],

@@ -1,6 +1,6 @@
 # Unitree Go1 · Participant
 
-Один контейнер для T3, T4 и T5 с проверкой допуска T1. В T3 Go1 идёт с политикой B.R.U.T., в T4 оценивает движение по лидару и IMU, в T5 строит карту, идёт к цели и распознаёт ArUco. [Архитектура](architecture.md) · [Регламент](Docs/HACKATHON.md) · [Учебник](Docs/GUIDE.md)
+Один контейнер для T3, T4 и T5 с проверкой допуска T1. В T3 Go1 идёт с политикой B.R.U.T., в T4 оценивает движение по лидару и IMU, в T5 строит карту, идёт к цели и распознаёт ArUco. [Веса B.R.U.T.](T3/checkpoints/B.R.U.T.npz) · [Архитектура](architecture.md) · [Регламент](Docs/HACKATHON.md) · [Учебник](Docs/GUIDE.md)
 
 [T3 и веса](T3/README.md) · [T4 и измерение одометрии](T4_Robohack_complete/T4_Robohack/README.md) · [T5 и публичная трасса](T5/README.md) · [Отдельный образ T2](T2/t2_checked/README.md)
 

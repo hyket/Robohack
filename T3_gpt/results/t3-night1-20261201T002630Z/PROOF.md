@@ -13,7 +13,7 @@
 
 | Что | Где |
 | --- | --- |
-| Веса чемпиона (SHA-256 `52bbd083…ee19`) | [`T3/checkpoints/v6-last-two-8.npz`](../../../T3/checkpoints/v6-last-two-8.npz) |
+| Веса чемпиона (SHA-256 `52bbd083…ee19`) | [`T3/checkpoints/B.R.U.T.npz`](../../../T3/checkpoints/B.R.U.T.npz) |
 | Веса финалиста ridge-1 | [`T3/checkpoints/v6-ridge-1.npz`](../../../T3/checkpoints/v6-ridge-1.npz) |
 | Базовые веса `v0` (SHA-256 `2fb703d3…586`) | [`T3_gpt/data/v0-ppo-control-200.npz`](../../data/v0-ppo-control-200.npz) |
 | Код сбора демонстраций (~9400 кадров) | [`T3_gpt/collect.py`](../../collect.py) |

@@ -40,7 +40,7 @@ ARG T3_VARIANT=last-two
 RUN trained=true && lateral_bias=0 \
     && case "$T3_VARIANT" in \
         last-two) \
-            checkpoint=v6-last-two-8.npz; boost=0.10; \
+            checkpoint=B.R.U.T.npz; boost=0.10; \
             checksum=52bbd083ff93672d11fd2bd9ed8d2fb9d9bd77041f738181203446d2648dee19 ;; \
         ridge) \
             checkpoint=v6-ridge-1.npz; boost=0.06; \
@@ -55,8 +55,11 @@ RUN trained=true && lateral_bias=0 \
     esac \
     && printf '%s  %s\n' "$checksum" "$checkpoint" | sha256sum --check \
     && mkdir /selected \
-    && cp "$checkpoint" /selected/walk_these_ways.npz \
-    && printf '# T3 checkpoint\n\nThe image packages `%s` as `walk_these_ways.npz`.\n\nSHA-256 `%s`\n' \
+    && cp "$checkpoint" "/selected/$checkpoint" \
+    && if [ "$checkpoint" != walk_these_ways.npz ]; then \
+        ln -s "$checkpoint" /selected/walk_these_ways.npz; \
+    fi \
+    && printf '# T3 checkpoint\n\nPackaged weights `%s`.\n\nSHA-256 `%s`\n' \
         "$checkpoint" "$checksum" > /selected/README.md \
     && printf 'self_trained_rl=%s\nexport T3_FORWARD_BOOST_MPS="${T3_FORWARD_BOOST_MPS:-%s}"\nexport T3_LATERAL_BIAS_MPS="${T3_LATERAL_BIAS_MPS:-%s}"\n' \
         "$trained" "$boost" "$lateral_bias" > /selected/settings.sh \
