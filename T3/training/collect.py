@@ -18,8 +18,8 @@ for variable in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THRE
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'T3'))
+TRAINING = Path(__file__).resolve().parent
+sys.path.insert(0, str(TRAINING.parent))
 
 import stress_native as native
 from demo import SPEED_PROFILE, SPEED_PROFILE_DURATION_S, WARMUP_S
@@ -27,7 +27,7 @@ from policy import COMMAND_SCALE, HISTORY_LENGTH
 from speed_report import FIXED_WINDOW, VELOCITY_WINDOW, Trajectory
 
 
-WEIGHTS = ROOT / 'output/t3-training/model-catalog/weights/v0-ppo-control-200.npz'
+WEIGHTS = TRAINING / 'data/v0-ppo-control-200.npz'
 SPEEDS = (0.1, 0.2, 0.4, 0.6)
 HEADING_GAIN = 2.4
 FIXED_DURATION_S = 8.0

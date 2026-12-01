@@ -23,7 +23,7 @@
 set -euo pipefail
 
 t3_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd -- "$t3_dir/.." && pwd)
+repo=$(cd -- "$t3_dir/../.." && pwd)
 
 variants="D1,D2,D3,D4,D5,D6,D7,D8,D9"
 iterations=12
@@ -213,5 +213,5 @@ if "$dry_run"; then
     exit 0
 fi
 printf '\nDesign-matrix batch done: %s complete, %s failed. Results: %s\n' "$completed" "$failed" "$output"
-printf 'Next: paired MuJoCo/ROS series at 0.1/0.2/0.4/0.6 m/s vs v0 per variant (see T3/EXPERIMENTS.md).\n'
+printf 'Next: paired MuJoCo/ROS series at 0.1/0.2/0.4/0.6 m/s vs v0 per variant (see T3/legacy/EXPERIMENTS.md).\n'
 ((failed == 0)) || exit 1

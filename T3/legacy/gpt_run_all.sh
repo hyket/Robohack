@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# This script can be placed in Robohack or in Robohack/T3_gpt.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-if [[ -f "$here/T3/legacy/run_matrix.sh" ]]; then
-    repo="$here"
-else
-    repo=$(cd -- "$here/.." && pwd)
-fi
+repo=$(git -C "$here" rev-parse --show-toplevel)
 cd -- "$repo"
 
 die() { printf 'T3 batch: %s\n' "$*" >&2; exit 1; }
-[[ -f T3/legacy/run_matrix.sh ]] || die 'update branch T3 to get T3/legacy/run_matrix.sh'
-[[ -f T3_gpt/run.sh && -f T3_gpt/train.py ]] || die 'extract the T3_gpt Windows bundle next to T3'
-[[ -s T3_gpt/data/demonstrations.npz && -s T3_gpt/data/v0-ppo-control-200.npz ]] ||
-    die 'extract both NPZ files from the T3_gpt Windows bundle'
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
+    printf 'Usage: bash T3/legacy/gpt_run_all.sh [V0_CHECKPOINT_PT]\n'
+    exit 0
+fi
+[[ -s T3/training/data/demonstrations.npz && -s T3/training/data/v0-ppo-control-200.npz ]] ||
+    die 'restore demonstrations.npz and v0-ppo-control-200.npz in T3/training/data'
 command -v python3 >/dev/null || die 'python3 is required to archive the results'
 
 checkpoint=${1:-}
@@ -54,7 +51,7 @@ run_stage() {
 }
 
 failed=0
-run_stage T3_gpt bash T3_gpt/run.sh --output "$batch/gpt" || failed=1
+run_stage distillation bash T3/training/run.sh --output "$batch/gpt" || failed=1
 run_stage PPO bash T3/legacy/run_matrix.sh --checkpoint "$checkpoint" --matrix both --iterations 12 \
     --envs 1024 --output "$batch/ppo" --skip-screen --verbose || failed=1
 

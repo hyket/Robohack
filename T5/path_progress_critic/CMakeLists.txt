@@ -38,4 +38,6 @@ ament_target_dependencies(robohack_t5_path_alignment
 pluginlib_export_plugin_description_file(nav2_core behaviors.xml)
 install(TARGETS robohack_t5_path_alignment LIBRARY DESTINATION lib)
 
+install(FILES LICENSE DESTINATION share/${PROJECT_NAME})
+
 ament_package()

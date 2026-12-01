@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-t3_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+t3_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 exec python3 - "$t3_dir" "$@" <<'PY'
 import argparse
 import json
@@ -144,6 +144,8 @@ def main():
         description='Compare completed T3 training runs on the same public MuJoCo setup.',
     )
     parser.add_argument('roots', metavar='RUN_OR_PARENT', type=Path, nargs='+')
+    parser.add_argument('--ppo-checkout', type=Path, required=True,
+                        help='checkout of Robohack 32f34a2 containing the T3-only image builder')
     parser.add_argument('--launcher', type=Path, default=simulator_directory() / 'run_local.py')
     parser.add_argument('--sim-image', default='robohack-t2-sim-source:local', help='local Simulator image')
     parser.add_argument('--speed', type=float, default=0.6, help='same forward command for every candidate (default 0.6)')
@@ -173,6 +175,9 @@ def main():
         parser.error('median time limit must be in (0, 90] seconds')
     if not 1 <= args.min_successes <= args.count:
         parser.error('minimum successes must be between 1 and the episode count')
+    builder = args.ppo_checkout.resolve() / 'T3' / 'build_trained.sh'
+    if not builder.is_file():
+        parser.error(f'archived builder not found: {builder}. See T3/legacy/README.md')
 
     launcher = args.launcher.resolve()
     if not launcher.is_file():
@@ -233,7 +238,7 @@ def main():
                 # The public launcher forwards only ODOM_SOURCE/NAV_MODE into the
                 # Participant container, so host T3_* exports never reach the
                 # controller: no-shaping must be baked into the image itself.
-                build_command = ['bash', str(t3_dir / 'build_trained.sh'), str(run), image]
+                build_command = ['bash', str(builder), str(run), image]
                 if not args.validated:
                     build_command.append('--no-shaping')
                 run_logged(build_command, directory / 'build.log')

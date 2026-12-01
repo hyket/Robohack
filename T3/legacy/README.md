@@ -1,17 +1,26 @@
 # Легаси T3
 
-Сюда перенесены материалы PPO-этапа (ноябрь): оркестраторы обучения, матрицы вариантов, старые планы и инструкции. Для сборки и запуска финального образа **не нужны** — боевой путь описан в [../README.md](../README.md), обучение чемпиона — в [../../T3_gpt/](../../T3_gpt/).
+Здесь собраны скрипты, матрицы вариантов и инструкции ноябрьского этапа PPO. Финальный образ описан в [документации T3](../README.md), дообучение B.R.U.T. — в [T3/training](../training/README.md).
 
-Журнал экспериментов ссылается на эти архивные исходники. Для запуска старых
-скриптов используйте [ревизию `32f34a2`](https://github.com/hyket/Robohack/tree/32f34a2fe9992736b9e45bb458e4edc81e23e011),
-где пути скриптов и Dockerfile соответствуют PPO-процессу. В объединённом образе
-откат к `v0-ppo-control-200` выполняет `bash T3/build_final.sh v0`.
+## Сборка образов PPO
+
+Для сборки образа из PPO-прогона подготовьте отдельную рабочую копию [ревизии `32f34a2`](https://github.com/hyket/Robohack/tree/32f34a2fe9992736b9e45bb458e4edc81e23e011) со своим Dockerfile.
+
+```bash
+ppo_repo="$(pwd)/../Robohack-ppo"
+git worktree add --detach "$ppo_repo" 32f34a2fe9992736b9e45bb458e4edc81e23e011
+bash "$ppo_repo/T3/build_trained.sh" /path/to/ppo-run
+```
+
+Для пакетной оценки передайте каталог этой копии в `bash T3/legacy/evaluate_night.sh --ppo-checkout "$ppo_repo" …`. В объединённом образе выбор `v0-ppo-control-200` выполняет `bash T3/build_final.sh v0`.
+
+## Скрипты и материалы
 
 - `train.sh`, `train_night.sh`, `train_straight.sh`, `train_pilot_v2.sh` — PPO в Isaac Gym на NVIDIA (WSL/Windows).
 - `run_matrix.sh`, `train_matrix_knobs.sh`, `train_matrix_design.sh`, `matrix_variants.tsv`, `screen_matrix.py` — матрица 31 прогона (секция 13 журнала).
 - `train_mujoco.py` — подбор поправок в нативном MuJoCo (v2/v3, секции 5–7 журнала).
 - `evaluate_night.sh` — пакетная оценка PPO-прогонов.
-- `build_trained.sh` — архивный сборщик образа из PPO-прогона.
+- `gpt_run_all.sh` — очередь обучения по демонстрациям и матриц PPO.
 - [Тесты пилота v2 против патча Walk These Ways](https://github.com/hyket/Robohack/blob/32f34a2fe9992736b9e45bb458e4edc81e23e011/T3/test_pilot_v2.py) доступны в исходной ревизии PPO.
-- `training/` — патч и constraints для Isaac Gym-окружения.
+- `training/` — патч и constraints для Isaac Gym. Лицензии исходников патча: [MIT Walk These Ways](../checkpoints/LICENSE-walk-these-ways.txt) и [BSD-3-Clause legged_gym](training/LICENSE-legged-gym.txt).
 - `EXPERIMENTS.md`, `TRAINING.md`, `ML_SPEC.md` — планы, инструкции и спека PPO-этапа (исторические).

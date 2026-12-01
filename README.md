@@ -2,7 +2,7 @@
 
 Один контейнер для T3, T4 и T5 с проверкой допуска T1. В T3 Go1 идёт с политикой B.R.U.T., в T4 оценивает движение по лидару и IMU, в T5 строит карту, идёт к цели и распознаёт ArUco. [Веса B.R.U.T.](T3/checkpoints/B.R.U.T.npz) · [Архитектура](architecture.md) · [Регламент](Docs/HACKATHON.md) · [Учебник](Docs/GUIDE.md)
 
-[T3 и веса](T3/README.md) · [T4 и измерение одометрии](T4_Robohack_complete/T4_Robohack/README.md) · [T5 и публичная трасса](T5/README.md) · [Отдельный образ T2](T2/t2_checked/README.md)
+[T1 · допуск](T1/README.md) · [T2 · Safety Block](T2/README.md) · [T3 · ходьба и обучение](T3/README.md) · [T4 · одометрия](T4/README.md) · [T5 · навигация](T5/README.md)
 
 ## Сборка и проверка
 
@@ -46,7 +46,7 @@ fi
 docker pull --platform linux/amd64 "$SIM_IMAGE"
 ```
 
-Проверяйте режимы отдельными запусками. T3 фиксирует прохождение эпизода; стандартный запуск T4 поднимает узлы, а для движения и расчёта метрик запустите [испытатель T4](T4_Robohack_complete/T4_Robohack/README.md#публичный-заезд). Для полного измерения T5 с журналом контактов используйте [отдельный прогон](T5/evaluate.md).
+Проверяйте режимы отдельными запусками. T3 фиксирует прохождение эпизода; стандартный запуск T4 поднимает узлы, а для движения и расчёта метрик запустите [испытатель T4](T4/README.md#публичный-заезд). Для полного измерения T5 с журналом контактов используйте [отдельный прогон](T5/evaluate.md).
 
 ```bash
 python3 T3/demo.py series "$SIM_ROOT/run_local.py" \
@@ -61,27 +61,22 @@ python3 "$SIM_ROOT/run_local.py" --task T5 --headless --logs --course-width 1.0 
 
 ## Публикация
 
-Сверьте коммит с меткой проверенного образа и отправьте `main` в GitHub.
+После подтверждения отправьте проверенный коммит в GitHub и тот же образ в Harbor. Тег образа содержит сокращённый SHA коммита.
 
 ```bash
-test "$(git rev-parse main)" = "$COMMIT" &&
-  test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$PART_IMAGE")" = "$COMMIT" &&
-  git push origin main
+COMMIT=$(git rev-parse --verify main)
+RELEASE_TAG="main-$(git rev-parse --short=12 "$COMMIT")"
+PART_IMAGE="go1-participant:$RELEASE_TAG"
+IMAGE_REPO=registry.cookcloud.ru/b_r_u_t/b_r_u_t
+test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$PART_IMAGE")" = "$COMMIT" &&
+  git push origin "$COMMIT:refs/heads/main" &&
+  docker login registry.cookcloud.ru &&
+  docker tag "$PART_IMAGE" "$IMAGE_REPO:$RELEASE_TAG" &&
+  docker push "$IMAGE_REPO:$RELEASE_TAG" &&
+  docker buildx imagetools inspect "$IMAGE_REPO:$RELEASE_TAG"
 ```
 
-После успешной отправки коммита опубликуйте этот образ. Введите имя проекта, назначенное вашей команде в Harbor.
-
-```bash
-docker login registry.cookcloud.ru
-printf 'Имя проекта в Harbor: '
-read -r TEAM_NAME
-IMAGE_REPO="registry.cookcloud.ru/${TEAM_NAME:?Укажите имя проекта}/$TEAM_NAME"
-docker tag "$PART_IMAGE" "$IMAGE_REPO:latest"
-docker push "$IMAGE_REPO:latest"
-docker buildx imagetools inspect "$IMAGE_REPO:latest"
-```
-
-Скопируйте значение `Digest` целиком с префиксом `sha256:`. Проверьте загрузку и автономный `ping` по этому адресу. Последние две строки печатают значения для полей «GitHub (конкретный коммит)» и «Команда загрузки образа» личного кабинета. Материалы для подтверждения дообучения собраны в пакете T3. [Инструкция организаторов](Docs/HACKATHON.md#source-11) · [Материалы T3](T3_gpt/results/t3-night1-20261201T002630Z/PROOF.md)
+Скопируйте значение `Digest` целиком с префиксом `sha256:`. Проверьте загрузку и автономный `ping` по этому адресу. Последние две строки печатают значения для полей «GitHub (конкретный коммит)» и «Команда загрузки образа» личного кабинета. Материалы для подтверждения дообучения собраны в пакете T3. [Инструкция организаторов](Docs/HACKATHON.md#source-11) · [Материалы T3](T3/training/results/t3-night1-20261201T002630Z/PROOF.md)
 
 ```bash
 printf 'Digest: '

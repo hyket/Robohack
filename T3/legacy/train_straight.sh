@@ -35,7 +35,7 @@ while (($#)); do
     esac
     shift
 done
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 iterations=${1:-400}
 weight=${2:-0.5}
 if (($# > 2)) || [[ ! "$iterations" =~ ^[1-9][0-9]*$ ]]; then
@@ -162,7 +162,7 @@ run_night() {
         fi
         printf '\n%s | up to %s iterations | time limit %ss\n' "$label" "$steps" "$limit"
         WANDB_NAME="${batch##*/}-$label" timeout --signal=INT --kill-after=15s "${limit}s" \
-            bash "$repo/T3/train.sh" "${common[@]}" --iterations "$steps" --output "$batch/$label" "$@" || {
+            bash "$repo/T3/legacy/train.sh" "${common[@]}" --iterations "$steps" --output "$batch/$label" "$@" || {
                 printf '%s stopped before export.\n' "$label" >&2
                 return 1
             }
@@ -225,10 +225,10 @@ run_night() {
         printf 'Isaac Gym validation is disabled. Select a policy in MuJoCo.\n'
     fi
     printf '\nStraightness arm, reward weight %s\n' "$weight"
-    WANDB_NAME="${batch##*/}-straightness" bash "$repo/T3/train.sh" "${common[@]}" \
+    WANDB_NAME="${batch##*/}-straightness" bash "$repo/T3/legacy/train.sh" "${common[@]}" \
         --straightness-weight "$weight" --output "$batch/straightness" &&
     printf '\nControl arm, reward weight 0\n' &&
-    WANDB_NAME="${batch##*/}-control" bash "$repo/T3/train.sh" "${common[@]}" \
+    WANDB_NAME="${batch##*/}-control" bash "$repo/T3/legacy/train.sh" "${common[@]}" \
         --straightness-weight 0 --output "$batch/control" &&
     printf '\nBoth runs exported. Results: %s\n' "$batch"
 ) | tee "$batch/batch.log"

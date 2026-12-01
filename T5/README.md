@@ -9,6 +9,6 @@ python3 "$SIM_ROOT/run_local.py" --task T5 --course-width 1.0 --headless --logs 
   --participant-image "$PART_IMAGE" --sim-image "$SIM_IMAGE"
 ```
 
-Для измерения результата через action используйте [отдельный прогон](evaluate.md) с `auto_goal:=false`. Он записывает фактическое достижение цели, долю ID сцены и физические контакты. Измеритель работает в Simulator. [Решения и результаты проверок](REPORT.md) · [История экспериментов](CONTINUE.md)
+Для измерения результата через action используйте [отдельный прогон](evaluate.md) с `auto_goal:=false`. Он записывает фактическое достижение цели, долю ID сцены и физические контакты. Измеритель работает в Simulator. [Решения и результаты проверок](REPORT.md) · [История экспериментов](EXPERIMENTS.md)
 
 [Окно камеры с ArUco](aruco_preview.md) показывает контуры и ID в текущем кадре любой из пяти камер.

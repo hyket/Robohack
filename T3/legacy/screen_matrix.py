@@ -27,6 +27,7 @@ os.environ.setdefault('OMP_NUM_THREADS', '1')
 sys.dont_write_bytecode = True
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
 
 # v0 baseline measured by the diagnosticians at command 0.6 (stock, gain 2.4).
 V0_TIME_S = 7.026
@@ -56,11 +57,10 @@ def convert_weights(path, *, force=False):
     cached = path.with_suffix('.npz')
     if cached.is_file() and not force and cached.stat().st_mtime >= path.stat().st_mtime:
         return cached
-    # The child needs HERE for screen_matrix/stress imports and the repo root
-    # for the official converter's `from T3.policy import ...` (namespace pkgs).
+    # The child needs the legacy directory and the repo root for T3 imports.
     code = (
         'import sys; sys.dont_write_bytecode = True; '
-        f'sys.path[:0] = [{str(HERE)!r}, {str(HERE.parent)!r}]; '
+        f'sys.path[:0] = [{str(HERE)!r}, {str(HERE.parent.parent)!r}]; '
         'from screen_matrix import convert_checkpoint; '
         f'convert_checkpoint({str(path)!r}, {str(cached)!r})'
     )
@@ -90,7 +90,7 @@ def convert_checkpoint(pt_path, npz_path):
     Reuses checkpoints.convert.extract/compare for the parity check.
     """
     import torch
-    from checkpoints.convert import compare, extract
+    from T3.checkpoints.convert import compare
 
     torch.set_num_threads(1)
     state = torch.load(str(pt_path), map_location='cpu', weights_only=True)

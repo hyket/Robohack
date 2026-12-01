@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 revision=0e7236bdc81ce855cbe3d70345a7899452bdeb1c
 source_url=https://github.com/Improbable-AI/walk-these-ways.git
 baseline_hash=d1542b0b8c7b767753a286f1cbabe5b4dc86e67611fb95844e870b3c61f8869e
@@ -202,7 +202,7 @@ if [[ "$wandb_mode" != disabled ]]; then
 fi
 
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die 'run on x86-64 Linux (Ubuntu 20.04 or WSL 2)'
-command -v python3.8 >/dev/null || die 'install python3.8 and python3.8-venv first (see T3/TRAINING.md)'
+command -v python3.8 >/dev/null || die 'install python3.8 and python3.8-venv first (see T3/legacy/TRAINING.md)'
 [[ -z "$checkpoint" || -s "$checkpoint" ]] || die "checkpoint not found: $checkpoint"
 python3.8 -c 'import math, sys; lr = float(sys.argv[1]); sys.exit(not (math.isfinite(lr) and lr > 0))' \
     "$learning_rate" 2>/dev/null || die 'learning rate must be a positive finite number'
@@ -254,7 +254,7 @@ elif [[ -n "$isaac_input" ]]; then
 elif [[ -f "$cache/isaac-path" ]]; then
     read -r isaac < "$cache/isaac-path"
 else
-    die 'provide the Isaac Gym Preview 4 download using --isaac-gym PATH (see T3/TRAINING.md)'
+    die 'provide the Isaac Gym Preview 4 download using --isaac-gym PATH (see T3/legacy/TRAINING.md)'
 fi
 [[ -f "$isaac/$isaac_binding" ]] || die "Python 3.8 binding not found in $isaac"
 printf '%s\n' "$isaac" > "$cache/isaac-path"

@@ -1,7 +1,7 @@
 .DS_Store
 /.idea/
 __pycache__/
-*.pyc
+*.py[cod]
 .ruff_cache/
 
 # Local copy of the public simulator.

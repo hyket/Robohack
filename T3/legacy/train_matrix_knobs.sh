@@ -15,7 +15,7 @@
 set -euo pipefail
 
 t3_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd -- "$t3_dir/.." && pwd)
+repo=$(cd -- "$t3_dir/../.." && pwd)
 
 variants="K1,K2,K3,K4,K5,K6,K7,K8,K9,K10,K11,K12"
 iterations=12

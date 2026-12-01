@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 output="$repo/output/t3-training"
 hours=8
 envs=1024
@@ -119,7 +119,7 @@ run_batch() {
             printf '\n%s | %s iterations | LR %s | seed %s | time limit %ss\n' \
                 "$label" "$iterations" "${rates[index]}" "${seeds[index]}" "$limit"
             start=$SECONDS
-            timeout --kill-after=15s "${limit}s" bash "$repo/T3/train.sh" "${args[@]}" </dev/null &
+            timeout --kill-after=15s "${limit}s" bash "$repo/T3/legacy/train.sh" "${args[@]}" </dev/null &
             worker=$!
             if wait "$worker"; then
                 for run in "$stage_output"/run-*; do

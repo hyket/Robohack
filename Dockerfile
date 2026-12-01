@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-humble-rosidl-generator-dds-idl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
-COPY T2/t2_checked/vendor/unitree_go ./src/unitree_go
+COPY T2/vendor/unitree_go ./src/unitree_go
 RUN source /opt/ros/humble/setup.bash \
     && CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --merge-install --executor sequential \
         --install-base /opt/unitree --packages-select unitree_go \
@@ -24,18 +24,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd --gid 10001 participant \
     && useradd --uid 10001 --gid 10001 --create-home --shell /bin/sh participant
 
-COPY T2/t2_checked/requirements.lock /opt/t2/requirements.lock
+COPY T2/requirements.lock /opt/t2/requirements.lock
 RUN python3 -m pip install --no-cache-dir --no-deps --only-binary=:all: \
     --require-hashes -r /opt/t2/requirements.lock
 COPY --from=unitree_interfaces /opt/unitree /opt/unitree
-COPY T2/t2_checked/model/ /opt/t2/model/
-COPY T2/t2_checked/safety_block.py T2/t2_checked/collision_guard.py \
-    T2/t2_checked/t2_collision_pairs.csv /opt/t2/
-COPY T2/t2_checked/NOTICE-go1-MIT.txt T2/t2_checked/vendor/NOTICE-unitree-BSD.txt /usr/local/share/doc/t2/
+COPY T2/model/ /opt/t2/model/
+COPY T2/safety_block.py T2/collision_guard.py \
+    T2/t2_collision_pairs.csv /opt/t2/
+COPY T2/NOTICE-go1-MIT.txt T2/vendor/NOTICE-unitree-BSD.txt /usr/local/share/doc/t2/
 
 FROM participant_base AS t3_checkpoint
 WORKDIR /weights
-COPY T3/checkpoints/*.npz T3_gpt/data/v0-ppo-control-200.npz ./
+COPY T3/checkpoints/*.npz T3/training/data/v0-ppo-control-200.npz ./
 ARG T3_VARIANT=last-two
 RUN trained=true && lateral_bias=0 \
     && case "$T3_VARIANT" in \
@@ -82,7 +82,7 @@ RUN source /opt/ros/humble/setup.bash \
 
 FROM t5_dependencies
 COPY --from=t5_plugins /opt/t5_plugins /opt/t5_plugins
-COPY T4_Robohack_complete/T4_Robohack/core.py T4_Robohack_complete/T4_Robohack/node.py /opt/t4/
+COPY T4/core.py T4/node.py /opt/t4/
 COPY T5/aruco_node.py T5/cmd_vel_guard.py T5/t5.launch.py T5/nav2_params.yaml \
     T5/navigate_to_pose.xml T5/slam_params.yaml /opt/t5/
 ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \

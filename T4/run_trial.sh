@@ -3,7 +3,7 @@
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd -- "$here/../.." && pwd)
+repo=$(cd -- "$here/.." && pwd)
 sim_root=${SIM_ROOT:-$repo/output/simulator/go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a}
 image=${PART_IMAGE:?Set PART_IMAGE to the image used for the T4 trial}
 output=${T4_RESULTS_DIR:-$here/results}

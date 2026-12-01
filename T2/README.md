@@ -43,7 +43,7 @@ docker buildx build --platform linux/amd64 --load -t go1-participant:t2 .
 
 ## Проверки при разработке
 
-В каталоге `T2/t2_checked` активируй виртуальное окружение Python и выполни команды.
+В каталоге `T2` активируй виртуальное окружение Python и выполни команды.
 
 ```bash
 python -m pip install -r requirements-dev.txt
@@ -57,27 +57,9 @@ python safety_block.py --collision-test
 
 Эти две проверки запускаются на Mac и Linux без ROS 2. Проверки обмена по ROS 2 и частоты публикации запускает `t2_etap6.sh`.
 
-## Сдача
+## Результаты
 
-Добавь исходники из этой папки в публичный репозиторий команды. Можно положить их в отдельную папку `t2/`. Сохрани и отправь коммит, соответствующий проверенному образу. В личном кабинете укажи ссылку именно на этот коммит.
-
-После локальной проверки опубликуй **тот же образ** в разделе Harbor, выделенном организаторами. Подставь назначенное имя команды в обоих сегментах пути:
-
-```bash
-docker login registry.cookcloud.ru
-image=registry.cookcloud.ru/ИМЯ_КОМАНДЫ/ИМЯ_КОМАНДЫ:latest
-docker tag go1-participant:t2 "$image"
-docker push "$image"
-docker buildx imagetools inspect "$image"
-```
-
-Из вывода возьми `Digest: sha256:…`. С этим значением проверь загрузку и передай ту же команду в личный кабинет:
-
-```bash
-docker pull --platform linux/amd64 registry.cookcloud.ru/ИМЯ_КОМАНДЫ/ИМЯ_КОМАНДЫ@sha256:ФАКТИЧЕСКИЙ_DIGEST
-```
-
-[Инструкция организаторов по сдаче](https://github.com/Urika000/go1-simulator-public/tree/main/docs)
+[Замеры Safety Block](results/safety-block.pdf) записаны до переноса исходников в `T2/`. Для сдачи общего образа используйте [инструкцию в корне](../README.md#публикация).
 
 ## Происхождение зависимостей
 

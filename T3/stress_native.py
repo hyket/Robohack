@@ -40,7 +40,7 @@ MUJOCO_VERSION = '3.3.7'
 HERE = Path(__file__).resolve().parent
 SIMULATOR = simulator_directory()
 SCENE = SIMULATOR / 'models/mujoco/unitree_go1/scene.xml'
-SAFETY = HERE.parent / 'T2/t2_checked'
+SAFETY = HERE.parent / 'T2'
 sys.path[:0] = [str(SAFETY), str(SIMULATOR / 'go1_ws/src/go1_unitree_bridge')]
 
 import controller as controller_module

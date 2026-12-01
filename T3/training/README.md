@@ -1,4 +1,4 @@
-# T3_gpt · точность скорости и прямой курс
+# T3 · Обучение точность скорости и прямой курс
 
 Цель — точнее выполнять команды от 0,1 до 0,6 м/с и сохранять прямую походку при постоянной и меняющейся скорости. Сравниваем все команды с `v0-ppo-control-200` по отдельности. В MuJoCo у кандидатов и эталона одинаковые Safety Block, IMU `2.4` и нулевые boost, ramp и bias. Время до 3 м сохраняется в отчёте как отдельная метрика.
 
@@ -9,22 +9,22 @@
 Веса `data/v0-ppo-control-200.npz` и демонстрации `data/demonstrations.npz` входят в репозиторий. Из корня проекта в WSL запусти:
 
 ```bash
-bash T3_gpt/run.sh
+bash T3/training/run.sh
 ```
 
-Скрипт использует PyTorch из подготовленного кэша Robohack T3. Для другого окружения укажи `T3_GPT_PYTHON` с путём к Python этого окружения. GPU можно проверить через `nvidia-smi` в WSL.
+Скрипт использует PyTorch из подготовленного кэша Robohack T3. Для другого окружения укажи `T3_GPT_PYTHON` с путём к Python этого окружения. GPU можно проверить через `nvidia-smi` в WSL. [Лицензия исходных весов Walk These Ways](../checkpoints/LICENSE-walk-these-ways.txt).
 
-По умолчанию каждый вариант проходит восемь эпох. Точные имена печатает `bash T3_gpt/run.sh --list`. Чтобы выполнить один вариант, добавь `--experiment mse`. Для короткого диагностического запуска можно задать `--epochs 2`. Файлы моделей и настройки останутся в новой папке `T3_gpt/results/`. Для сравнения пришли её целиком.
+По умолчанию каждый вариант проходит восемь эпох. Точные имена печатает `bash T3/training/run.sh --list`. Чтобы выполнить один вариант, добавь `--experiment mse`. Для короткого диагностического запуска можно задать `--epochs 2`. Файлы моделей и настройки останутся в новой папке `T3/training/results/`. Для сравнения пришли её целиком.
 
 ## Архивный запуск с матрицами PPO
 
-Открой [ревизию PPO](../T3/legacy/README.md), положи `v0-ppo-control-200.pt` в корень Robohack и запусти в WSL:
+Открой [ревизию PPO](../legacy/README.md), положи `v0-ppo-control-200.pt` в корень Robohack и запусти в WSL:
 
 ```bash
-bash T3_gpt/run_all.sh
+bash T3/legacy/gpt_run_all.sh
 ```
 
-Сначала идут 10 вариантов `T3_gpt`, затем 31 прогон PPO на 1024 средах, до 12 итераций каждый. Общий вывод сохраняется в `run.log`, коды завершения двух серий записываются в `status.txt`. Пришли ZIP из строки `Archive to send:` с метриками, логами и списком чекпойнтов. Строка `Weights for MuJoCo:` указывает на отдельный ZIP с экспортами NPZ для проверки походки. Промежуточные PT доступны в папке прогона на Windows.
+Сначала идут 10 вариантов дистилляции, затем 31 прогон PPO на 1024 средах, до 12 итераций каждый. Общий вывод сохраняется в `run.log`, коды завершения двух серий записываются в `status.txt`. Пришли ZIP из строки `Archive to send:` с метриками, логами и списком чекпойнтов. Строка `Weights for MuJoCo:` указывает на отдельный ZIP с экспортами NPZ для проверки походки. Промежуточные PT доступны в папке прогона на Windows.
 
 ## Варианты
 
@@ -48,9 +48,9 @@ bash T3_gpt/run_all.sh
 Ошибка копирования действий на отложенных демонстрациях служит диагностикой обучения. Варианты сравниваем по самостоятельной ходьбе на новых стартах, с одинаковыми командами для всех моделей:
 
 ```bash
-~/.venvs/robohack-t2/bin/python T3_gpt/screen.py \
-  --baseline T3_gpt/data/v0-ppo-control-200.npz \
-  --candidates T3_gpt/results/ИМЯ_СЕРИИ \
+~/.venvs/robohack-t2/bin/python T3/training/screen.py \
+  --baseline T3/training/data/v0-ppo-control-200.npz \
+  --candidates T3/training/results/ИМЯ_СЕРИИ \
   --output output/t3-training/t3-gpt-screen
 ```
 
@@ -63,8 +63,8 @@ bash T3_gpt/run_all.sh
 Открывай команды из корня Robohack с установленным MuJoCo 3.3.7 и распакованным публичным симулятором. В переносимом пакете эти данные уже подготовлены.
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 ~/.venvs/robohack-t2/bin/python T3_gpt/collect.py \
-  --weights T3_gpt/data/v0-ppo-control-200.npz \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 ~/.venvs/robohack-t2/bin/python T3/training/collect.py \
+  --weights T3/training/data/v0-ppo-control-200.npz \
   --output output/t3-training/demonstrations.npz
 ```
 

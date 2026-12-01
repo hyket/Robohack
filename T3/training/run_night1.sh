@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # T3 night 1: distillation swarm (GPU) + validated-tuning check of v0 (CPU).
-# One command, no manual steps. Run from anywhere:
-#   bash T3_gpt/run_night1.sh
+# One command, no manual steps. Run from the repo root:
+#   bash T3/training/run_night1.sh
 #
 # Self-bootstrapping:
 #   - native venv (numpy + mujoco 3.3.7) at ~/.cache/robohack-t3/native-venv
@@ -9,7 +9,7 @@
 #   - pinned public simulator cloned to output/simulator/ when missing
 # Override interpreters with T3_NATIVE_PYTHON / T3_GPT_PYTHON if you already have envs.
 #
-# Baseline weights: T3_gpt/data/v0-ppo-control-200.npz (shipped in the repo),
+# Baseline weights: T3/training/data/v0-ppo-control-200.npz (shipped in the repo),
 # or output/t3-training/model-catalog/weights/, or pass a path as $1.
 #
 # Stages (each failure is recorded, the rest still runs):
@@ -22,11 +22,11 @@
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd -- "$here/.." && pwd)
+repo=$(cd -- "$here/../.." && pwd)
 cd -- "$repo"
 
 die() { printf 'night1: %s\n' "$*" >&2; exit 1; }
-[[ -f T3_gpt/train.py && -f T3_gpt/screen.py && -f T3_gpt/collect.py ]] || die 'run from a repo checkout with T3_gpt/'
+[[ -f T3/training/train.py && -f T3/training/screen.py && -f T3/training/collect.py ]] || die 'run from a repo checkout with T3/training/'
 
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/robohack-t3"
 
@@ -144,13 +144,13 @@ fi
 # Baseline weights: explicit arg > suite data dir > model catalog.
 baseline=${1:-}
 if [[ -z "$baseline" ]]; then
-    for path in T3_gpt/data/v0-ppo-control-200.npz \
+    for path in T3/training/data/v0-ppo-control-200.npz \
                 output/t3-training/model-catalog/weights/v0-ppo-control-200.npz; do
         if [[ -s "$path" ]]; then baseline="$path"; break; fi
     done
 fi
 [[ -n "$baseline" && -s "$baseline" ]] || die 'v0-ppo-control-200.npz not found; pass its path as the first argument'
-mkdir -p T3_gpt/data
+mkdir -p T3/training/data
 
 batch="output/t3-training/t3-night1-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$batch"
@@ -176,17 +176,17 @@ run_stage() {
 failed=0
 
 # 1. Demonstrations (CPU, native MuJoCo). Skipped when the bundled dataset exists.
-if [[ -s T3_gpt/data/demonstrations.npz ]]; then
-    printf '\n=== data | skipped: T3_gpt/data/demonstrations.npz already present ===\n' | tee -a "$log"
+if [[ -s T3/training/data/demonstrations.npz ]]; then
+    printf '\n=== data | skipped: T3/training/data/demonstrations.npz already present ===\n' | tee -a "$log"
 else
-    run_stage data "$native_python" T3_gpt/collect.py \
-        --weights "$baseline" --output T3_gpt/data/demonstrations.npz --workers 4 || failed=1
+    run_stage data "$native_python" T3/training/collect.py \
+        --weights "$baseline" --output T3/training/data/demonstrations.npz --workers 4 || failed=1
 fi
 
 # 2. Distillation training (GPU). All 10 variants, 8 epochs.
 train_dir="$batch/gpt"
-if [[ -s T3_gpt/data/demonstrations.npz ]]; then
-    run_stage train bash T3_gpt/run.sh --weights "$baseline" --output "$train_dir" || failed=1
+if [[ -s T3/training/data/demonstrations.npz ]]; then
+    run_stage train bash T3/training/run.sh --weights "$baseline" --output "$train_dir" || failed=1
 else
     printf 'train=skipped (no dataset)\n' | tee -a "$log" "$batch/status.txt"; failed=1
 fi
@@ -194,7 +194,7 @@ fi
 # 3. Ranking screen: relaxed veto so the swarm gives signal instead of rejecting all.
 rank_dir="$batch/screen-rank"
 if compgen -G "$train_dir/*.npz" >/dev/null; then
-    run_stage rank "$native_python" T3_gpt/screen.py \
+    run_stage rank "$native_python" T3/training/screen.py \
         --baseline "$baseline" --candidates "$train_dir" --output "$rank_dir" \
         --speed-tolerance 0.01 --lateral-tolerance 0.01 --minimum-improvement 0.003 || failed=1
 
@@ -217,7 +217,7 @@ for model, cand in scored[:3]:
               f"eligible={cand.get('eligible')}")
 PY
     if compgen -G "$finalists/*.npz" >/dev/null; then
-        run_stage finalists "$native_python" T3_gpt/screen.py \
+        run_stage finalists "$native_python" T3/training/screen.py \
             --baseline "$baseline" --candidates "$finalists" \
             --output "$batch/screen-confirm" --confirm || failed=1
     else

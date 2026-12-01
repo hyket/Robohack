@@ -15,7 +15,7 @@
 set -euo pipefail
 
 t3_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd -- "$t3_dir/.." && pwd)
+repo=$(cd -- "$t3_dir/../.." && pwd)
 
 matrix=both
 iterations=12

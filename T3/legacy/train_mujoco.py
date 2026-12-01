@@ -10,10 +10,13 @@ from pathlib import Path
 import platform
 from shutil import copyfile
 from statistics import mean
+import sys
 from tempfile import TemporaryDirectory
 
 import mujoco
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from policy import COMMAND_SCALE, HISTORY_LENGTH, OBSERVATION_COUNT, WalkTheseWays
 from speed_report import FIXED_WINDOW, SAMPLE_INTERVAL, VELOCITY_WINDOW, Trajectory, fixed_metrics

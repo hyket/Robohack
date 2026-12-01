@@ -7,6 +7,9 @@
 | `adaptation_module_latest.jit` | `f0adb113954058a37d2596282f041a3bb128365558ecf64405bbc1353d5dc1b0` |
 | `body_latest.jit` | `6c14b59ca28550a012de3bf5d21fc7d6aa6b6d38eab4dc31e172519f12a19ece` |
 | `walk_these_ways.npz` | `e5daff12de8b5b0e7d105b48b8fb0bfb62f7fa3349c2b41ee964dfaee3507a2b` |
+| `B.R.U.T.npz` | `52bbd083ff93672d11fd2bd9ed8d2fb9d9bd77041f738181203446d2648dee19` |
+
+Происхождение B.R.U.T. и метрики финального отбора описаны в [каталоге моделей](../MODELS.md#v6-last-two-8) и [материалах подтверждения обучения](../training/results/t3-night1-20261201T002630Z/PROOF.md).
 
 Команда ниже повторяет преобразование из корня Robohack. Для неё нужны NumPy и PyTorch с поддержкой CPU.
 

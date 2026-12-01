@@ -26,7 +26,7 @@
 set -euo pipefail
 
 t3_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd -- "$t3_dir/.." && pwd)
+repo=$(cd -- "$t3_dir/../.." && pwd)
 
 checkpoint=
 iterations=400
@@ -79,6 +79,6 @@ for seed in 42 43; do
 done
 
 printf '\nPilot v2 batch: %s\n' "$batch"
-printf 'On the evaluation host, prepare sim_image and build the v0 baseline with --no-shaping (see T3/EXPERIMENTS.md, pilot v2).\n'
-printf 'Next: bash T3/legacy/evaluate_night.sh %q --pilot-v2 --baseline-image go1-participant:v0-ppo-control-200-no-shaping --sim-image "$sim_image" --rank-by cross-track --speed 0.6 --count 10 --min-successes 10 --max-median-time 9\n' "$batch"
-printf 'Then repeat the paired MuJoCo/ROS series at 0.1 / 0.2 / 0.4 / 0.6 m/s vs v0 (see T3/EXPERIMENTS.md, pilot v2).\n'
+printf 'On the evaluation host, prepare the simulator and build the v0 baseline with --no-shaping (see T3/legacy/EXPERIMENTS.md, pilot v2).\n'
+printf 'Next: bash T3/legacy/evaluate_night.sh %q --ppo-checkout "$ppo_repo" --pilot-v2 --baseline-image go1-participant:v0-ppo-control-200-no-shaping --launcher "$SIM_ROOT/run_local.py" --sim-image "$SIM_IMAGE" --rank-by cross-track --speed 0.6 --count 10 --min-successes 10 --max-median-time 9\n' "$batch"
+printf 'Then repeat the paired MuJoCo/ROS series at 0.1 / 0.2 / 0.4 / 0.6 m/s vs v0 (see T3/legacy/EXPERIMENTS.md, pilot v2).\n'

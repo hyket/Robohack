@@ -15,7 +15,7 @@ import sys
 from zipfile import BadZipFile
 
 
-T3 = Path(__file__).resolve().parents[1] / 'T3'
+T3 = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(T3))  # The existing native runner uses sibling imports.
 
 from demo import SPEED_PROFILE, SPEED_PROFILE_DURATION_S, simulator_directory
