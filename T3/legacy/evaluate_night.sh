@@ -16,6 +16,15 @@ import uuid
 from pathlib import Path
 
 
+PILOT_V2_BASELINE_SHA256 = '2fb703d36a997c71e07416b62b965eb4e7e716869b773804701e064d9f2eb586'
+NO_SHAPING_ENV = {
+    'T3_FORWARD_BOOST_MPS': 0,
+    'T3_START_RAMP_S': 0,
+    'T3_LATERAL_BIAS_MPS': 0,
+    'T3_HEADING_GAIN': 2.4,
+}
+
+
 def discover_runs(roots):
     runs = set()
     for root in roots:
@@ -29,6 +38,23 @@ def discover_runs(roots):
 def run_logged(command, log):
     with log.open('w') as stream:
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True)
+
+
+def verify_baseline(image, pilot_v2):
+    config = subprocess.check_output(
+        ['docker', 'image', 'inspect', '--format', '{{json .Config.Env}}', image], text=True)
+    env = dict(entry.split('=', 1) for entry in (json.loads(config) or []) if '=' in entry)
+    for name, expected in NO_SHAPING_ENV.items():
+        if float(env.get(name, 'nan')) != expected:
+            raise ValueError(f'baseline image must set {name}={expected:g}; build it with --no-shaping')
+    if pilot_v2:
+        checksum = subprocess.check_output([
+            'docker', 'run', '--rm', '--pull', 'never', '--platform', 'linux/amd64',
+            '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+            '--entrypoint', '/usr/bin/sha256sum', image, '/opt/t3/checkpoints/walk_these_ways.npz',
+        ], text=True)
+        if checksum.partition(' ')[0] != PILOT_V2_BASELINE_SHA256:
+            raise ValueError('pilot v2 baseline weights must be v0-ppo-control-200')
 
 
 def score_series(directory, count, measure_cross_track):
@@ -111,25 +137,36 @@ def save_summary(output, summary):
 def main():
     t3_dir = Path(sys.argv[1])
     sys.path.insert(0, str(t3_dir))
+    from demo import simulator_directory
+
     parser = argparse.ArgumentParser(
-        prog='bash T3/evaluate_night.sh',
+        prog='bash T3/legacy/evaluate_night.sh',
         description='Compare completed T3 training runs on the same public MuJoCo setup.',
     )
     parser.add_argument('roots', metavar='RUN_OR_PARENT', type=Path, nargs='+')
-    parser.add_argument('--launcher', type=Path, default=t3_dir /
-                        'go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a/run_local.py')
+    parser.add_argument('--launcher', type=Path, default=simulator_directory() / 'run_local.py')
     parser.add_argument('--sim-image', default='robohack-t2-sim-source:local', help='local Simulator image')
     parser.add_argument('--speed', type=float, default=0.6, help='same forward command for every candidate (default 0.6)')
     parser.add_argument('--count', type=int, default=10, help='episodes per candidate (default 10)')
     parser.add_argument('--output', type=Path, help='new output directory for logs, traces and summary.json')
-    parser.add_argument('--baseline-image', help='also evaluate an already built Participant image')
+    parser.add_argument('--baseline-image', help='evaluate an already built Participant image as the baseline')
+    parser.add_argument('--pilot-v2', action='store_true',
+                        help='require a successful v0-ppo-control-200 baseline with shaping disabled')
     parser.add_argument('--rank-by', choices=('time', 'cross-track'), default='time',
                         help='tie-break successful counts by time or peak lateral deviation')
     parser.add_argument('--max-median-time', type=float, metavar='SECONDS',
                         help='median time limit for the selected trained run')
     parser.add_argument('--min-successes', type=int, default=1,
                         help='required successes for the selected trained run (default 1)')
+    shaping = parser.add_mutually_exclusive_group()
+    shaping.add_argument('--no-shaping', dest='validated', action='store_false',
+                         help='use IMU gain 2.4 and zero boost, ramp and lateral bias (default)')
+    shaping.add_argument('--validated', action='store_true',
+                         help='use the validated controller defaults in candidate images')
+    parser.set_defaults(validated=False)
     args = parser.parse_args(sys.argv[2:])
+    if args.pilot_v2 and (args.validated or not args.baseline_image):
+        parser.error('--pilot-v2 requires --baseline-image for v0-ppo-control-200 and disables shaping')
     if not 0.1 <= args.speed <= 0.6 or args.count < 1:
         parser.error('speed must be 0.1..0.6 m/s and episode count must be positive')
     if args.max_median_time is not None and not 0 < args.max_median_time <= 90:
@@ -164,9 +201,13 @@ def main():
                'speed_mps': args.speed, 'episodes_per_candidate': args.count,
                'rank_by': args.rank_by, 'max_median_time_s': args.max_median_time,
                'min_successes': args.min_successes,
+               'controller_shaping': 'validated' if args.validated else 'none',
+               'pilot_v2': args.pilot_v2,
                'input_dirs': [str(root) for root in roots], 'candidates': []}
     candidates = [(run, None) for run in runs]
-    if args.baseline_image:
+    if args.pilot_v2:
+        candidates.insert(0, (None, args.baseline_image))
+    elif args.baseline_image:
         candidates.append((None, args.baseline_image))
     tag = uuid.uuid4().hex[:12]
     for index, (run, baseline_image) in enumerate(candidates, start=1):
@@ -189,8 +230,17 @@ def main():
                 manifest = run / 'trained-checkpoints.sha256'
                 if not manifest.is_file() or not manifest.stat().st_size:
                     raise ValueError('missing or empty trained-checkpoints.sha256')
-                run_logged(['bash', str(t3_dir / 'build_trained.sh'), str(run), image], directory / 'build.log')
+                # The public launcher forwards only ODOM_SOURCE/NAV_MODE into the
+                # Participant container, so host T3_* exports never reach the
+                # controller: no-shaping must be baked into the image itself.
+                build_command = ['bash', str(t3_dir / 'build_trained.sh'), str(run), image]
+                if not args.validated:
+                    build_command.append('--no-shaping')
+                run_logged(build_command, directory / 'build.log')
                 shutil.copyfile(manifest, directory / manifest.name)
+            elif not args.validated:
+                stage = 'baseline_config'
+                verify_baseline(image, args.pilot_v2)
             stage = 'demo'
             traces = directory / 'episodes'
             run_logged([sys.executable, str(t3_dir / 'demo.py'), 'series', str(launcher),
@@ -203,6 +253,9 @@ def main():
             print(f'  {stage} failed. See {directory} and summary.json.', file=sys.stderr, flush=True)
         summary['candidates'].append(candidate)
         ranked = save_summary(output, summary)
+        if args.pilot_v2 and run is None and not candidate.get('successes'):
+            print('Pilot v2 requires a v0 baseline with at least one successful episode.', file=sys.stderr)
+            return 1
 
     for rank, candidate in enumerate(ranked, start=1):
         median = candidate['median_success_time_s']

@@ -1,6 +1,25 @@
-# T3. Ходьба Unitree Go1 с RL-политикой
+# T3. Ходьба Unitree Go1 · нейронка B.R.U.T.
 
-`/entrypoint.sh T3` запускает предобученную политику [Walk These Ways](https://github.com/Improbable-AI/walk-these-ways) и Safety Block из T2. Веса и зависимости входят в образ `linux/amd64`. Инференс выполняется на CPU в NumPy. Версия весов и команда конвертации описаны в [checkpoints](checkpoints/README.md).
+`/entrypoint.sh T3` запускает RL-политику **B.R.U.T.** и Safety Block из T2. Образ `linux/amd64`, инференс на CPU в NumPy. [Каталог моделей](MODELS.md) · [Журнал экспериментов](EXPERIMENT_LOG.md) · [Учебник](../Docs/T3-HANDBOOK.html)
+
+## Финальный образ
+
+**B.R.U.T.** — рабочее имя чемпиона `v6-last-two-8`: дистиллят `v0-ppo-control-200` (fine-tune двух последних слоёв, Huber, 8 эпох, учитель — `v0` с проверенным тюнингом в публичном MuJoCo). Имя файла весов и `model_id` в артефактах обучения остаются `v6-last-two-8` — это идентификатор для сверки SHA-256 с журналами, B.R.U.T. — имя модели в доках и образе. Базовая походка — [Walk These Ways](https://github.com/Improbable-AI/walk-these-ways) (MIT), [происхождение стоковых весов](checkpoints/README.md).
+
+```bash
+bash T3/build_final.sh          # образ t3:latest, чемпион B.R.U.T. (v6-last-two-8)
+bash T3/build_final.sh ridge    # образ t3:ridge, запасной v6-ridge-1
+bash T3/build_final.sh v0       # образ t3:v0, эталон v0-ppo-control-200
+bash T3/build_final.sh stock    # образ t3:stock, исходные Walk These Ways
+```
+
+Все варианты собираются из корневого Dockerfile с режимами T3 и T5. Dockerfile сверяет SHA-256 выбранных весов и сохраняет их настройки в образе. Скрипт проверяет платформу, пользователя и ответ `ping` без сети за 10 секунд. У дообученных вариантов `self_trained_rl: true`, у `stock` — `false`. Для B.R.U.T. заданы `T3_FORWARD_BOOST_MPS=0.10`, `T3_START_RAMP_S=0.65`, `T3_LATERAL_BIAS_MPS=0` и `T3_HEADING_GAIN=2.4`.
+
+Финальный confirm (3 holdout-сценария × 6 скоростей + профиль, 21 прогон): падений 0, safety-отклонений 0, время 3 м на 0,6 м/с — 5,14–5,24 с, худший снос 0,453 м (у `v0` — 0,742). [Журнал, разделы 13–16](EXPERIMENT_LOG.md) · [Карточки v6](MODELS.md#v6-last-two-8) · [Разбор метода](../Docs/T3-HANDBOOK.html#distill)
+
+Для воспроизведения старых замеров вариант `v0` использует прежние настройки контроллера: boost `0,24`, ramp `0,65`, bias `+0,06`. Боковая поправка `v0` подобрана на публичном стенде.
+
+## Как это работает
 
 ```mermaid
 flowchart LR
@@ -12,66 +31,66 @@ flowchart LR
     Safety -->|/lowcmd| MuJoCo
 ```
 
-[`participant.py`](participant.py) читает `/cmd_vel` и `/lowstate` и запускает инференс по `/clock`. [`policy.py`](policy.py) формирует 70 признаков на шаге, хранит историю из 30 шагов и вычисляет 12 целей суставов с номинальной частотой 50 Гц. Защита ограничивает изменение каждого угла относительно последней принятой цели до 5° и проверяет траекторию перехода на самоколлизии. Порядок суставов в ROS — `FR`, `FL`, `RR`, `RL`, по `hip`, `thigh`, `calf` на ногу.
+[`participant.py`](participant.py) читает `/cmd_vel` и `/lowstate`, запускает инференс по `/clock`. [`policy.py`](policy.py) формирует 70 признаков, хранит историю 30 шагов и выдаёт 12 целей суставов на 50 Гц. [`controller.py`](controller.py) — коррекция курса по IMU и шейпинг команды (boost/ramp/bias через ENV `T3_*`). Safety Block ограничивает шаг каждого угла до 5° и проверяет самоколлизии. Порядок суставов в ROS — `FR`, `FL`, `RR`, `RL`, по `hip`, `thigh`, `calf`.
 
-## Локальный запуск
+## Карта файлов
 
-На Linux выполняйте команды из корня Robohack. На Mac используйте виртуальную машину Lima с Docker и поддержкой образов `linux/amd64`. Первый блок открывает оболочку в настроенном профиле.
+| Задача | Файлы |
+| --- | --- |
+| Боевой путь | [participant.py](participant.py) · [controller.py](controller.py) · [policy.py](policy.py) · [checkpoints/](checkpoints/) |
+| Сборка финального образа | [build_final.sh](build_final.sh) |
+| Замеры и запись эпизодов | [demo.py](demo.py) (публичный ROS/MuJoCo) · [speed_report.py](speed_report.py) · [straight_metrics.py](straight_metrics.py) |
+| Стресс-проверки | [stress_native.py](stress_native.py) (нативный MuJoCo) · [stress_cases.json](stress_cases.json) · [stress_report.py](stress_report.py) |
+| Тесты | [test_controller.py](test_controller.py) |
+| Результаты и доки | [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md) · [MODELS.md](MODELS.md) · [../Docs/T3-HANDBOOK.html](../Docs/T3-HANDBOOK.html) · [../Docs/T3-HANDOFF.md](../Docs/T3-HANDOFF.md) |
+| Обучение (дистилляция) | [../T3_gpt/](../T3_gpt/) — данные, тренер, скрины; [пакет подтверждения для организаторов](../T3_gpt/results/t3-night1-20261201T002630Z/PROOF.md) |
+| Архив PPO | [Материалы экспериментов и исходная ревизия](legacy/README.md) |
 
-```bash
-limactl start robohack
-limactl shell --workdir "$PWD" robohack sg docker -c bash
-```
+## Пощупать руками
 
-Соберите Participant и проверьте `ping` без сети по [корневому README](../README.md#сборка-и-проверка). Используйте публичный запускатель организаторов версии `3473f086fd8a111592b4b9d822500c79f20c811a`. В текущей копии проекта он лежит в распакованном каталоге `T3/go1-simulator-public-*`. Его исходники доступны в [публичном репозитории симулятора](https://github.com/Urika000/go1-simulator-public/tree/3473f086fd8a111592b4b9d822500c79f20c811a).
-
-```bash
-sim_dir=$(find "$PWD/T3" -maxdepth 1 -type d -name 'go1-simulator-public-*' -print -quit)
-sim_image=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
-docker pull --platform linux/amd64 "$sim_image"
-```
-
-Можно подставить в `sim_image` локальный `robohack-t2-sim-source:local`, если он уже собран из публичных исходников.
-
-```bash
-python3 T3/demo.py series "$sim_dir/run_local.py" --sim-image "$sim_image" \
-  --participant-image go1-participant:t3 --speed 0.6 --count 10 \
-  --output output/t3-local
-```
-
-`series` создаёт новую пару контейнеров для каждого эпизода. `--count 1` запускает один пример. Используйте значение `preferred_speed_mps` из `ping` и новый выходной каталог для каждой серии.
-
-Наблюдатель посылает команду скорости и сохраняет траекторию из `/odom/ground_truth` и углы из `/lowstate`. Он измеряет смещение по исходному направлению после 1,5 с прогрева. Критерий успеха — 3 м за 90 с зачёта без падения. Наблюдатель также сохраняет частоту и максимальный интервал команд. Ground truth доступен в публичном симуляторе и используется только скриптом проверки. Судейские сценарии описаны в [ТЗ T3](../Docs/HACKATHON.md#source-4).
-
-Итоговый образ прошёл 10 из 10 эпизодов при команде 0,6 м/с. Путь в 3 м занял от 7,998 до 9,342 с после прогрева. [Метрики серии](../output/t3-results.json)
-
-Регрессионную проверку очереди команд можно запустить без ROS 2 из корня проекта с установленными NumPy и MuJoCo 3.3.7.
+Регрессионные тесты контроллера без ROS 2 (нужны NumPy и MuJoCo 3.3.7):
 
 ```bash
 PYTHONPATH=T2/t2_checked python3 T3/test_controller.py -v
 ```
 
-## Видео из записи эпизода
+### Публичный симулятор
 
-[Запись первого эпизода итоговой серии](../output/robohack-t3-walk-these-ways.mp4) показывает 3,002 м за 8,284 с зачёта. Видео включает 1,5 с прогрева.
+Подготовьте исходники закреплённой версии в `output/simulator/` по [инструкции в справочнике](../Docs/T3-HANDBOOK.html#evaluate). Для одного эпизода выполните команды из корня репозитория.
 
-`render` восстанавливает записанные кадры корпуса и суставов на модели MuJoCo. Команда ниже рассчитана на Linux с Docker и FFmpeg.
+```bash
+sim_dir="$PWD/output/simulator/go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a"
+sim_image=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
+python3 T3/demo.py series "$sim_dir/run_local.py" --sim-image "$sim_image" \
+  --participant-image t3:latest --speed 0.6 --count 1 \
+  --output output/t3-training/brut-check-$(date +%s)
+```
+
+`series` создаёт новую пару контейнеров на каждый эпизод. Наблюдатель пишет траекторию `/odom/ground_truth` и углы `/lowstate`, меряет снос после 1,5 с прогрева; критерий успеха — 3 м за 90 с без падения. Судейские сценарии — в [ТЗ T3](../Docs/HACKATHON.md#source-4).
+
+Стресс-прогон в нативном MuJoCo без Docker (толчки, наклоны, трение; см. `--help`):
+
+```bash
+MUJOCO_GL=egl T3_FORWARD_BOOST_MPS=0.10 T3_LATERAL_BIAS_MPS=0 \
+  python3 T3/stress_native.py \
+  --weights T3/checkpoints/v6-last-two-8.npz --tuning validated \
+  --output output/t3-training/brut-stress-$(date +%s)
+```
+
+ENV `T3_*` при `--tuning validated` уважаются — так задаётся конфигурация чемпиона. Для стокового сравнения обнулите все четыре: `T3_HEADING_GAIN=0 T3_FORWARD_BOOST_MPS=0 T3_START_RAMP_S=0 T3_LATERAL_BIAS_MPS=0`.
+
+Видео из записанного эпизода — `demo.py render` + FFmpeg:
 
 ```bash
 docker run --rm --pull never --platform linux/amd64 --network none -e MUJOCO_GL=egl \
   -v "$PWD/T3/demo.py:/tmp/demo.py:ro" \
-  -v "$PWD/output/t3-local/episode-01.json:/tmp/episode.json:ro" \
-  --entrypoint python3 go1-participant:t3 \
+  -v "$PWD/$episode_dir/episode-01.json:/tmp/episode.json:ro" \
+  --entrypoint python3 t3:latest \
   /tmp/demo.py render /tmp/episode.json /opt/t2/model/scene.xml \
   | ffmpeg -n -f rawvideo -pixel_format rgb24 -video_size 960x540 -framerate 30 -i pipe:0 \
-      -c:v libx264 -pix_fmt yuv420p -movflags +faststart output/t3-demo.mp4
+      -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$episode_dir/demo.mp4"
 ```
 
-На Mac можно выполнить часть `docker run` внутри Lima, а поток кадров передать в FFmpeg на хосте.
+## Результаты в Git
 
-## Обучение
-
-`bash T3/train.sh` подготавливает окружение на NVIDIA GPU, запускает PPO и экспортирует веса для Participant. [Инструкция по обучению](TRAINING.md) описывает запуск с архивом Isaac Gym, сборку отдельного образа и проверку в MuJoCo. В исходном образе упакованы готовые веса авторов, поэтому `self_trained_rl` в `ping` равно `false`.
-
-- [Учебник по T3 и RL](../Docs/T3-HANDBOOK.html) объясняет архитектуру, связь с T2, обучение и локальный запуск.
-- [План экспериментов](EXPERIMENTS.md) фиксирует порядок сравнения, критерии и файлы для переноса с ПК.
+[Стоковая серия](../output/t3-results.json) · [сравнение скоростей](../output/t3-speed-sweep.json) · [пример видео](../output/robohack-t3-walk-these-ways.mp4) · [пакет подтверждения обучения](../T3_gpt/results/t3-night1-20261201T002630Z/PROOF.md). Сырые прогоны обучения и каталог моделей лежат в `output/t3-training/` (вне Git).

@@ -15,8 +15,16 @@ class HeadingHoldTest(unittest.TestCase):
     forward = (0.6, 0.0, 0.0)
     home = (0.0, 0.8, -1.5) * 4
 
-    def make_controller(self, gain=None):
-        settings = {} if gain is None else {"T3_HEADING_GAIN": gain}
+    def make_controller(self, gain=None, **overrides):
+        # Pin every tuning to its neutral value so a heading-only test stays
+        # isolated from the validated (non-zero) code defaults.
+        settings = {
+            "T3_HEADING_GAIN": "0" if gain is None else gain,
+            "T3_FORWARD_BOOST_MPS": "0",
+            "T3_START_RAMP_S": "0",
+            "T3_LATERAL_BIAS_MPS": "0",
+        }
+        settings.update(overrides)
         with patch.dict("os.environ", settings, clear=True), patch("controller.WalkTheseWays") as policy:
             policy.return_value.step.return_value = self.home
             return Controller(self.home)
@@ -60,6 +68,66 @@ class HeadingHoldTest(unittest.TestCase):
         self.assertEqual(self.command(controller, 5, 100), self.forward)
         controller.reset()
         self.assertEqual(self.command(controller, 0, 115), self.forward)
+
+    def test_fast_straight_ramp_keeps_heading_feedback_and_resets_at_stop(self):
+        controller = self.make_controller("2.4", T3_FORWARD_BOOST_MPS="0.24", T3_START_RAMP_S="1",
+                                          T3_LATERAL_BIAS_MPS="0.045")
+        start = self.command(controller, 0, 0)
+        self.assertAlmostEqual(start[0], 0.2)
+        self.assertAlmostEqual(start[1], 0.045 * 0.2 / 0.84)
+        self.assertEqual(start[2], 0)
+        middle = self.command(controller, 25, 2)
+        self.assertAlmostEqual(middle[0], 0.52)
+        self.assertAlmostEqual(middle[2], -2.4 * radians(2))
+        final = self.command(controller, 50, 0)
+        self.assertAlmostEqual(final[0], 0.84)
+        self.assertAlmostEqual(final[1], 0.045)
+        self.command(controller, 51, 0, (0.0, 0.0, 0.0))
+        self.assertAlmostEqual(self.command(controller, 52, 15)[0], 0.2)
+
+    def test_shape_leaves_low_speed_and_deliberate_turns_unchanged(self):
+        controller = self.make_controller("2.4", T3_FORWARD_BOOST_MPS="0.24", T3_START_RAMP_S="0.65",
+                                          T3_LATERAL_BIAS_MPS="0.045")
+        slow = (0.4, 0.0, 0.0)
+        self.assertEqual(self.command(controller, 0, 0, slow), slow)
+        turn = (0.6, 0.0, 0.1)
+        self.assertEqual(self.command(controller, 50, 10, turn), turn)
+        restarted = self.command(controller, 51, 15)
+        self.assertAlmostEqual(restarted[0], 0.2)
+        self.assertEqual(restarted[2], 0)
+
+    def test_ramp_clock_starts_only_when_shaping_activates(self):
+        # A long low-speed segment must not let the ramp "mature" against
+        # wall time: the later high-speed step has to restart from initial.
+        controller = self.make_controller("2.4", T3_FORWARD_BOOST_MPS="0.24", T3_START_RAMP_S="0.65",
+                                          T3_LATERAL_BIAS_MPS="0.06")
+        slow = (0.2, 0.0, 0.0)
+        for tick in range(100):
+            self.assertEqual(self.command(controller, tick, 0, slow), slow)
+        started = self.command(controller, 100, 0)
+        self.assertAlmostEqual(started[0], 0.2)
+        self.assertAlmostEqual(started[1], 0.06 * 0.2 / 0.84)
+
+
+class ValidatedDefaultsTest(unittest.TestCase):
+    home = (0.0, 0.8, -1.5) * 4
+
+    def build(self, environ):
+        with patch.dict("os.environ", environ, clear=True), patch("controller.WalkTheseWays") as policy:
+            return Controller(self.home)
+
+    def test_no_environment_reproduces_the_validated_public_stand_config(self):
+        controller = self.build({})
+        self.assertEqual(controller.heading_gain, 2.4)
+        self.assertEqual(controller.forward_boost, 0.24)
+        self.assertEqual(controller.start_ramp_ns, 650_000_000)
+        self.assertEqual(controller.lateral_bias, 0.06)
+
+    def test_environment_can_restore_stock_behaviour(self):
+        controller = self.build({"T3_HEADING_GAIN": "0", "T3_FORWARD_BOOST_MPS": "0",
+                                 "T3_START_RAMP_S": "0", "T3_LATERAL_BIAS_MPS": "0"})
+        self.assertEqual((controller.heading_gain, controller.forward_boost), (0, 0))
+        self.assertEqual((controller.start_ramp_ns, controller.lateral_bias), (0, 0))
 
 
 class PolicyCommandStreamTest(unittest.TestCase):

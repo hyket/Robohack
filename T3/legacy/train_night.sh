@@ -10,7 +10,7 @@ isaac=
 
 usage() {
     cat <<'EOF'
-Usage: bash T3/train_night.sh [options]
+Usage: bash T3/legacy/train_night.sh [options]
 
   --hours N        maximum wall-clock hours for the batch (default 8)
   --envs N         parallel environments for each run (default 1024)

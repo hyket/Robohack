@@ -33,6 +33,34 @@ COPY T2/t2_checked/safety_block.py T2/t2_checked/collision_guard.py \
     T2/t2_checked/t2_collision_pairs.csv /opt/t2/
 COPY T2/t2_checked/NOTICE-go1-MIT.txt T2/t2_checked/vendor/NOTICE-unitree-BSD.txt /usr/local/share/doc/t2/
 
+FROM participant_base AS t3_checkpoint
+WORKDIR /weights
+COPY T3/checkpoints/*.npz T3_gpt/data/v0-ppo-control-200.npz ./
+ARG T3_VARIANT=last-two
+RUN trained=true && lateral_bias=0 \
+    && case "$T3_VARIANT" in \
+        last-two) \
+            checkpoint=v6-last-two-8.npz; boost=0.10; \
+            checksum=52bbd083ff93672d11fd2bd9ed8d2fb9d9bd77041f738181203446d2648dee19 ;; \
+        ridge) \
+            checkpoint=v6-ridge-1.npz; boost=0.06; \
+            checksum=6787a6030e3f0feb0ddb13a7ce72b5bcead526cfce6ed559dd392cc78548b054 ;; \
+        v0) \
+            checkpoint=v0-ppo-control-200.npz; boost=0.24; lateral_bias=0.06; \
+            checksum=2fb703d36a997c71e07416b62b965eb4e7e716869b773804701e064d9f2eb586 ;; \
+        stock) \
+            checkpoint=walk_these_ways.npz; boost=0.24; lateral_bias=0.06; trained=false; \
+            checksum=e5daff12de8b5b0e7d105b48b8fb0bfb62f7fa3349c2b41ee964dfaee3507a2b ;; \
+        *) echo "Unknown T3_VARIANT: $T3_VARIANT" >&2; exit 2 ;; \
+    esac \
+    && printf '%s  %s\n' "$checksum" "$checkpoint" | sha256sum --check \
+    && mkdir /selected \
+    && cp "$checkpoint" /selected/walk_these_ways.npz \
+    && printf 'self_trained_rl=%s\nexport T3_FORWARD_BOOST_MPS="${T3_FORWARD_BOOST_MPS:-%s}"\nexport T3_LATERAL_BIAS_MPS="${T3_LATERAL_BIAS_MPS:-%s}"\n' \
+        "$trained" "$boost" "$lateral_bias" > /selected/settings.sh \
+    && printf '%s\n' 'export T3_HEADING_GAIN="${T3_HEADING_GAIN:-2.4}"' \
+        'export T3_START_RAMP_S="${T3_START_RAMP_S:-0.65}"' >> /selected/settings.sh
+
 FROM participant_base AS t5_dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-scipy python3-opencv \
@@ -58,7 +86,8 @@ ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     OPENBLAS_NUM_THREADS=1 \
     OMP_NUM_THREADS=1
 COPY T3/policy.py T3/controller.py T3/participant.py /opt/t3/
-COPY T3/checkpoints/walk_these_ways.npz T3/checkpoints/LICENSE-walk-these-ways.txt \
+COPY --from=t3_checkpoint /selected/ /opt/t3/checkpoints/
+COPY T3/checkpoints/LICENSE-walk-these-ways.txt \
     T3/checkpoints/README.md /opt/t3/checkpoints/
 COPY --chmod=0755 entrypoint.sh /entrypoint.sh
 

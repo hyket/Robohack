@@ -2,7 +2,7 @@
 
 Контейнер Participant поддерживает T3, T5 и проверку допуска T1. Образ рассчитан на `linux/amd64` и включает Ubuntu 22.04, ROS 2 Humble и Eclipse Cyclone DDS (`rmw_cyclonedds_cpp`). Контейнер работает с UID/GID `10001:10001`.
 
-`/entrypoint.sh T3` запускает обученную авторами Walk These Ways политику Go1 и Safety Block из T2. Запуск публичного симулятора, запись видео и обучение описаны в [руководстве T3](T3/README.md). [Отдельный образ T2](T2/t2_checked/README.md) собирается из своего Dockerfile.
+`/entrypoint.sh T3` запускает дообученную политику B.R.U.T. (`v6-last-two-8`) и Safety Block из T2. Выбор весов, запуск публичного симулятора и обучение описаны в [руководстве T3](T3/README.md). [Отдельный образ T2](T2/t2_checked/README.md) собирается из своего Dockerfile.
 
 `/entrypoint.sh T5` запускает одометрию T4, SLAM Toolbox, Nav2 и распознавание ArUco на пяти камерах. Команды для публичной трассы и измерения результата приведены в [руководстве T5](T5/README.md).
 
@@ -23,7 +23,7 @@ time docker run --rm --pull never --platform linux/amd64 --network none \
 Ожидаемый ответ с кодом завершения `0` за 10 секунд или быстрее.
 
 ```json
-{"protocol_version":"1.0","supported_tasks":["T3","T5"],"self_trained_rl":false,"preferred_speed_mps":0.6}
+{"protocol_version":"1.0","supported_tasks":["T3","T5"],"self_trained_rl":true,"preferred_speed_mps":0.6}
 ```
 
 ## Публикация

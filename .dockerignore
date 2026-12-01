@@ -18,8 +18,13 @@
 !T3/participant.py
 !T3/checkpoints/
 !T3/checkpoints/walk_these_ways.npz
+!T3/checkpoints/v6-last-two-8.npz
+!T3/checkpoints/v6-ridge-1.npz
 !T3/checkpoints/LICENSE-walk-these-ways.txt
 !T3/checkpoints/README.md
+!T3_gpt/
+!T3_gpt/data/
+!T3_gpt/data/v0-ppo-control-200.npz
 
 !T4_Robohack_complete/
 !T4_Robohack_complete/T4_Robohack/

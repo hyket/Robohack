@@ -11,16 +11,27 @@ import time
 from pathlib import Path
 
 
+SIMULATOR_REVISION = '3473f086fd8a111592b4b9d822500c79f20c811a'
 WARMUP_S = 1.5
 DISTANCE_M = 3.0
 MAX_DURATION_S = 90.0
 FALL_TIME_S = 0.5
 MAX_TILT_RAD = math.radians(50)
+SPEED_PROFILE = ((0.0, 0.0), (1.5, 0.2), (6.5, 0.6), (11.5, 0.2), (16.5, 0.0))
+SPEED_PROFILE_DURATION_S = 19.5
 JOINT_NAMES = [
     f'{leg}_{joint}_joint'
     for leg in ('FR', 'FL', 'RR', 'RL')
     for joint in ('hip', 'thigh', 'calf')
 ]
+
+
+def simulator_directory():
+    t3 = Path(__file__).resolve().parent
+    name = f'go1-simulator-public-{SIMULATOR_REVISION}'
+    canonical = t3.parent / 'output' / 'simulator' / name
+    legacy = t3 / name
+    return legacy if not canonical.is_dir() and legacy.is_dir() else canonical
 
 
 def euler_angles(w, x, y, z):
@@ -31,9 +42,10 @@ def euler_angles(w, x, y, z):
 
 
 class Episode:
-    def __init__(self, speed, duration):
+    def __init__(self, speed, duration, *, stop_on_distance=True):
         self.speed = speed
         self.duration = duration
+        self.stop_on_distance = stop_on_distance
         self.frames = []
         self.origin = None
         self.heading = None
@@ -73,10 +85,13 @@ class Episode:
             else:
                 self.violation_since.pop(name, None)
 
-        if scored_time <= self.duration and self.distance >= DISTANCE_M:
-            self.finish('success', scored_time)
-        elif scored_time >= self.duration:
-            self.finish('timeout', scored_time)
+        if self.stop_on_distance:
+            if scored_time <= self.duration and self.distance >= DISTANCE_M:
+                self.finish('success', scored_time)
+            elif scored_time >= self.duration:
+                self.finish('timeout', scored_time)
+        elif elapsed >= self.duration:
+            self.finish('complete', scored_time)
 
     def finish(self, status, scored_time, fall_condition=None):
         elapsed = self.frames[-1][0] - self.frames[0][0]
@@ -106,12 +121,15 @@ def capture(args):
     from rosgraph_msgs.msg import Clock
     from unitree_go.msg import LowCmd, LowState
 
-    episode = Episode(args.speed, args.duration)
+    profile = args.speed_profile
+    duration = SPEED_PROFILE_DURATION_S if profile else args.duration
+    episode = Episode(args.speed, duration, stop_on_distance=not profile)
+    command_changes = []
     rclpy.init()
     node = rclpy.create_node('t3_demo_observer')
     publisher = node.create_publisher(Twist, '/cmd_vel', 10)
     command = Twist()
-    command.linear.x = args.speed
+    command.linear.x = 0.0 if profile else args.speed
     telemetry_qos = QoSProfile(
         reliability=ReliabilityPolicy.BEST_EFFORT,
         history=HistoryPolicy.KEEP_LAST,
@@ -147,6 +165,12 @@ def capture(args):
         p, q = pose.position, pose.orientation
         joints = [motor.q for motor in latest_state.motor_state[:12]]
         if stamp >= next_command:
+            if profile:
+                elapsed = stamp - episode.frames[0][0] if episode.frames else 0.0
+                speed = next(speed for start, speed in reversed(SPEED_PROFILE) if start <= elapsed)
+                if not command_changes or speed != command.linear.x:
+                    command_changes.append([stamp, speed])
+                command.linear.x = speed
             publisher.publish(command)
             next_command = stamp + 0.05
         episode.record(stamp, (p.x, p.y, p.z, q.w, q.x, q.y, q.z), joints)
@@ -174,7 +198,10 @@ def capture(args):
         node.destroy_node()
         rclpy.try_shutdown()
 
-    print(json.dumps({'result': episode.result, 'frames': episode.frames}, separators=(',', ':')))
+    trace = {'result': episode.result, 'frames': episode.frames}
+    if profile:
+        trace['command_changes'] = command_changes
+    print(json.dumps(trace, separators=(',', ':')))
     print(json.dumps(episode.result, indent=2), file=sys.stderr)
 
 
@@ -197,11 +224,12 @@ def capture_episode(args):
         if simulator is None:
             raise RuntimeError('public launcher did not report its simulator container')
 
+        drive = ['--speed-profile'] if args.speed_profile else ['--speed', str(args.speed)]
         with Path(__file__).open('rb') as observer:
             finished = subprocess.run([
                 'docker', 'exec', '-i', simulator, 'bash', '-c',
                 'source /etc/go1_sim_env.sh && exec python3 - capture "$@"', '_',
-                '--speed', str(args.speed), '--duration', str(args.duration), '--wait', str(args.wait),
+                *drive, '--duration', str(args.duration), '--wait', str(args.wait),
             ], stdin=observer, stdout=subprocess.PIPE, text=True, check=True)
         return finished.stdout
     finally:
@@ -220,7 +248,7 @@ def series(args):
         result = json.loads(trace)['result']
         with path.open('x') as episode_file:
             episode_file.write(trace)
-        passed += result['status'] == 'success'
+        passed += result['status'] == ('complete' if args.speed_profile else 'success')
     print(f'{passed}/{len(paths)} successful episodes')
 
 
@@ -264,7 +292,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest='command', required=True)
     episode_options = argparse.ArgumentParser(add_help=False)
-    episode_options.add_argument('--speed', type=float, required=True, help='forward command in m/s')
+    drive = episode_options.add_mutually_exclusive_group(required=True)
+    drive.add_argument('--speed', type=float, help='fixed forward command in m/s')
+    drive.add_argument('--speed-profile', action='store_true',
+                       help='record the full forward profile 0, 0.2, 0.6, 0.2, 0 m/s')
     episode_options.add_argument('--duration', type=float, default=MAX_DURATION_S, help='scored time limit in seconds')
     episode_options.add_argument('--wait', type=float, default=30.0, help='wall timeout waiting for telemetry')
     subcommands.add_parser('capture', parents=[episode_options], help='drive the episode and write JSON telemetry to stdout')
@@ -282,7 +313,8 @@ def main():
     renderer.add_argument('--fps', type=int, default=30)
     args = parser.parse_args()
     if args.command in ('capture', 'series'):
-        if not (0.1 <= args.speed <= 0.6 and 0 < args.duration <= MAX_DURATION_S and 0 < args.wait < math.inf):
+        if not ((args.speed_profile or 0.1 <= args.speed <= 0.6)
+                and 0 < args.duration <= MAX_DURATION_S and 0 < args.wait < math.inf):
             parser.error('episodes require speed 0.1..0.6 m/s, duration 0..90 s and a positive finite wait')
         if args.command == 'capture':
             capture(args)

@@ -50,7 +50,7 @@ bash T3/train.sh --iterations 100 --envs 1024 --seed 42
 
 При прямом запуске в терминале прогресс обновляется в одной строке. В ней видны номер итерации, секунды на итерацию, средняя награда и RMSE скорости вперёд в м/с. Чтобы вывести весь журнал в терминал, добавь `--verbose`. При перенаправлении обоих потоков вывода в файл или `tee` скрипт также пишет обычный построчный журнал. Полный вывод тренера в любом режиме сохраняется в `training.log`.
 
-В `metrics.jsonl` добавляется строка после каждой итерации. Там есть время сбора данных и обновления сети, общая пропускная способность в шагах среды в секунду, награда, ошибка отслеживания скорости, значения функций потерь и learning rate. В MuJoCo сравнивай число успешных эпизодов и время до 3 м.
+В `metrics.jsonl` добавляется строка после каждой итерации. Там есть время сбора данных и обновления сети, общая пропускная способность в шагах среды в секунду, награда, ошибка отслеживания скорости, значения функций потерь и learning rate.
 
 С флагом `--wandb` те же показатели записываются в локальный офлайн-прогон W&B в папке `wandb` внутри эксперимента. Загрузка в аккаунт выполняется отдельной командой `wandb sync`, когда ты решишь её запустить. [Справка W&B об офлайн-режиме](https://docs.wandb.ai/support) · [Команда `wandb sync`](https://github.com/wandb/wandb/blob/v0.18.7/wandb/cli/cli.py#L399)
 
@@ -76,16 +76,16 @@ IFS= read -rsp 'W&B API key: ' WANDB_API_KEY && export WANDB_API_KEY
 export WANDB_BASE_URL='https://api.forge.coreweave.com'
 export WANDB_ENTITY='ИМЯ_КОМАНДЫ_ИЗ_URL'
 export WANDB_PROJECT='robohack-t3'
-bash T3/train_straight.sh --wandb-online 400 0.5
+bash T3/train.sh --iterations 100 --envs 1024 --wandb-online
 ```
 
-`WANDB_ENTITY` — часть адреса проекта перед его именем. `WANDB_PROJECT` может быть и другим существующим проектом, например `Robohack`. В Workspace ищи группу `straightness-*`, которую скрипт печатает в пути результатов. В этой группе будут два прогона с суффиксами `straightness` и `control`. Сырые метрики также сохраняются в `metrics.jsonl`. Если онлайн-сессия не открылась, предупреждение появится в терминале, а локальную запись W&B можно синхронизировать после восстановления доступа.
+`WANDB_ENTITY` — часть адреса проекта перед его именем. `WANDB_PROJECT` может быть и другим существующим проектом, например `Robohack`. Если онлайн-сессия не открылась, предупреждение появится в терминале, а локальную запись W&B можно синхронизировать после восстановления доступа.
 
 В каждой итерации PPO собирает 24 шага на среду, затем проходит по собранным данным 5 эпох с 4 мини-батчами в каждой. В следующей итерации данные собираются заново. По умолчанию learning rate PPO равен `1e-4`. Например, `--learning-rate 5e-5` уменьшает шаг PPO, а learning rate отдельного оптимизатора модуля адаптации остаётся `1e-4`.
 
 ### Пакет экспериментов на ночь
 
-После успешного короткого прогона запусти пакет в том же окружении WSL 2 или Linux:
+Для воспроизведения раннего перебора PPO с разными learning rate запусти пакет в том же окружении WSL 2 или Linux после успешного короткого прогона.
 
 ```bash
 bash T3/train_night.sh --hours 8
@@ -104,7 +104,7 @@ bash T3/train.sh --iterations 2 --envs 128 --eval-every 1 --eval-envs 4 \
   --straightness-weight 0.5 --forward-speed-range 0.6 0.6 --target-kl 0.02
 ```
 
-Для A/B с локальным журналом запусти следующую команду из корня проекта. Для онлайн-графиков добавь `--wandb-online` перед `400`.
+Для воспроизведения A/B, в котором получена рабочая модель, запусти следующую команду из корня проекта. Для онлайн-графиков после настройки W&B добавь `--wandb-online` перед `400`. В Workspace появится группа `straightness-*` с прогонами `straightness` и `control`.
 
 ```bash
 bash T3/train_straight.sh 400 0.5
@@ -124,17 +124,7 @@ bash T3/train_straight.sh --wandb --no-validation 400 0.5
 
 В этом режиме проходят все запрошенные итерации PPO и экспортируются последние веса. Чекпойнт `checkpoints/ac_weights_000100.pt` в прерванном прогоне, если он сохранился, соответствует состоянию перед проверкой и подходит как старт `--checkpoint` для отдельного продолжения. В сопоставимом A/B обе ветки запускаются заново с одинаковых исходных весов.
 
-Результаты лежат в `output/t3-training/straightness-*` в папках `straightness` и `control`. Передай обе целиком на Mac. В `metrics.jsonl` кроме обычных метрик теперь есть `lateral_offset_mae_m`, `lateral_offset_max_abs_m`, `heading_error_mae_deg` и `course_forward_velocity_rmse_mps`. Максимум в журнале Isaac Gym считается по выборке одной итерации. Зачётный снос в MuJoCo измеряется отдельно по каждым 3 м.
-
-Из оболочки, где работает Docker, проверь выбранные веса обеих веток и сток при одной команде скорости.
-
-```bash
-bash T3/evaluate_night.sh --count 10 --rank-by cross-track --min-successes 10 --max-median-time 9.0 \
-  --baseline-image go1-participant:t3 --output "/tmp/t3-straight-eval-$(date +%s)" \
-  output/t3-training/straightness-ИМЯ_ПРОГОНА
-```
-
-Подставь фактическое имя папки, напечатанное скриптом. В `summary.json` поле `best_trained_beating_baseline` показывает кандидата, который прошёл 10 эпизодов, уложился в 9 с по медиане, снизил медианный пиковый снос относительно стока и сохранил или уменьшил худший снос. Для отдельного расчёта по записанным траекториям используй `python3 T3/straight_metrics.py /path/to/series`.
+Результаты лежат в `output/t3-training/straightness-*` в папках `straightness` и `control`. В `metrics.jsonl` есть `lateral_offset_mae_m`, `lateral_offset_max_abs_m`, `heading_error_mae_deg` и `course_forward_velocity_rmse_mps`. Максимум в журнале Isaac Gym считается по выборке одной итерации. Зачётный снос в MuJoCo измеряется отдельно по каждому проходу на 3 м. [Перенос и пакетная проверка](#перенос-и-пакетная-проверка)
 
 ### Ночная очередь по результатам A/B
 
@@ -146,11 +136,33 @@ bash T3/train_straight.sh --wandb --night-hours 10 400 0.5
 
 При уже завершённом A/B передай `--from-batch output/t3-training/straightness-ИМЯ_ПРОГОНА` после `--night-hours 10`. Для решения нужны проверка стока с успешным эпизодом и хотя бы одна завершённая проверка обученного чекпойнта в каждой ветке A/B. Итоговый тест в MuJoCo делается отдельно. Передай новую папку целиком и, если был `--from-batch`, добавь исходную серию при запуске `evaluate_night.sh`.
 
+### Пилот в нативном MuJoCo на Mac
+
+`T3/train_mujoco.py` подбирает четыре множителя выходного слоя Walk These Ways по проходам в MuJoCo. Для суставов `thigh` и `calf` передней и задней пар ног множители действуют одинаково слева и справа. Каждый ограничен диапазоном 0,90–1,10. Остальную сеть фиксируем. Тренер использует нативный стенд с тем же контроллером, Safety Block и усилением IMU `2.4`.
+
+Из корня Robohack в окружении с NumPy, MuJoCo 3.3.7 и [распакованным симулятором](README.md#локальный-запуск) запусти подбор от рабочей модели.
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  python3 T3/train_mujoco.py \
+    --weights output/t3-training/model-catalog/weights/v0-ppo-control-200.npz \
+    --output output/t3-training/mujoco-residual-recheck \
+    --seed 20261129 --generations 4 --population 8 --workers 6
+```
+
+Для каждого запуска задай новый `--output`. В `training.json` записываются исходные веса, параметры поиска, результаты отдельных проб и контрольная сумма выбранного чекпойнта. Итоговый `walk_these_ways.npz` использует обычный формат Participant. Нативный стенд позволяет отдельно проверить стабильность выбранных весов на других сценариях. Проверку переноса в официальный интерфейс делаем в публичном ROS/MuJoCo. [Журнал экспериментов](EXPERIMENT_LOG.md) · [Нативный стенд](stress_native.py)
+
+Для подбора калибровки входной команды добавь `--fit command` и задай новый каталог результата. Режим подбирает линейную поправку продольной команды и множитель угловой команды на 0,2, 0,4 и 0,6 м/с. Поправки входят в веса первых слоёв обеих частей Walk These Ways. JSON журнала содержит значения `forward_gain`, `forward_offset_mps_at_level` и `yaw_gain`, а стенд измеряет движение относительно команды Judge.
+
+Для проверки чувствительности к старту добавь в JSON-сценарий `stress_native.py --manifest` поле `start_hold_s`. Оно даёт корпусу постоять на штатных целях симулятора до начала эпизода. Поле `control_intervals_ms`, например `[10, 10, 12]`, заменяет постоянный интервал управления повторяемой последовательностью. Время прогрева и оценку движения отсчитываем от первого кадра эпизода. [Проверка воспроизведения старта](../output/t3-training/model-catalog/evaluations/time-sprint-startup-2026-11-29/README.md)
+
 ## 3. Как устроен патч
 
 [Патч Walk These Ways](training/walk-these-ways.patch) применяется к коммиту `0e7236bdc81ce855cbe3d70345a7899452bdeb1c`. `Runner` загружает локальный `ac_weights_last.pt` и начинает новый цикл PPO со свежим оптимизатором. Тренировка идёт без камеры и окна. По умолчанию среда задаёт движение вперёд в диапазоне 0,1–0,6 м/с с нулевой боковой скоростью и поворотом. Она использует рысь, коэффициенты позиционного управления Participant и ограничивает изменение углов каждые 10 мс. Формат наблюдений и выходов совместим с CPU-адаптером. [Код адаптера](policy.py) · [Конвертер весов](checkpoints/convert.py)
 
 Качество готовых весов измеряй в публичном MuJoCo с реальным Safety Block. Сценарии и шкалы Isaac Gym и MuJoCo отличаются, поэтому итоговый выбор делай по зачётным прогонам.
+
+Пилот v2 добавляет в патч штраф за ошибку скорости вдоль начального курса (`WTW_COURSE_TRACKING_WEIGHT`, дефолт 0) и жёсткий гейт накопленного reference KL (`WTW_REFERENCE_KL_MAX`, дефолт 0 — выключен). Гейт считает KL на итоговых весах после шагов PPO и adaptation module каждой итерации, включая последнюю. При превышении прогон останавливается, ушедшие веса сохраняются как `ac_weights_rejected_NNNNNN.pt`, а экспорт `ac_weights_last.pt` и JIT восстанавливается из последнего допустимого сохранения. Если допустимых сохранений ещё нет, `train.sh` завершает прогон без экспорта весов. Пути rejected/last-valid и причина записаны в `kl-stop.json`. Парный запуск pilot v2 — `bash T3/train_pilot_v2.sh`, критерии приёмки — в [плане экспериментов](EXPERIMENTS.md#пилот-v2-скорость-вдоль-курса-без-ручных-надстроек). Юнит-тесты патча на CPU (без Isaac Gym): `T3_WTW_SOURCE=/путь/к/пропатченному/wtw python -m unittest discover -s T3 -p 'test_pilot_v2.py' -v` — подробности в шапке [теста](test_pilot_v2.py).
 
 ## 4. Собрать образ и сравнить
 
@@ -160,22 +172,40 @@ bash T3/train_straight.sh --wandb --night-hours 10 400 0.5
 bash T3/build_trained.sh /path/to/run-YYYYMMDD-HHMMSS
 ```
 
-Сравни `go1-participant:t3` и `go1-participant:t3-trained` на одинаковых настройках публичного симулятора. Пример ниже использует ранее собранный локальный образ симулятора. Заменить его можно по [инструкции запуска T3](README.md).
+Сравни `go1-participant:t3` и `go1-participant:t3-trained` на одинаковых настройках публичного симулятора. Подготовь `sim_dir` и `sim_image` по [инструкции запуска T3](README.md#локальный-запуск) в той же оболочке.
 
 ```bash
-sim_dir=$(find "$PWD/T3" -maxdepth 1 -type d -name 'go1-simulator-public-*' -print -quit)
 python3 T3/demo.py series "$sim_dir/run_local.py" \
-  --sim-image robohack-t2-sim-source:local --participant-image go1-participant:t3-trained \
-  --speed 0.6 --count 10 --output output/t3-trained-evaluation
+  --sim-image "$sim_image" --participant-image go1-participant:t3-trained \
+  --speed 0.6 --count 10 --output "output/t3-training/trained-evaluation-$(date +%s)"
 ```
 
-Исходная модель прошла 10 из 10 локальных прогонов при 0,6 м/с. В отдельной проверке на Mac один эпизод с этой командой занимал около 15 секунд по часам, включая пересоздание контейнеров при уже запущенной Lima. При выборе смотри на успешные эпизоды, падения и время достижения 3 м после прогрева. Для подтверждения дообучения передай организаторам веса, конфигурацию, журнал и результаты. [Исходная серия](../output/t3-results.json) · [Сравнение скоростей](../output/t3-speed-sweep.json) · [Требования T3](../Docs/HACKATHON.md#source-4)
+При выборе смотри на успешные эпизоды, падения, время достижения 3 м после прогрева и снос. Для подтверждения дообучения передай организаторам веса, конфигурацию, журнал и результаты. [Критерии сравнения](EXPERIMENTS.md#критерии-сравнения) · [Требования T3](../Docs/HACKATHON.md#source-4)
 
-Для сравнения всех кандидатов из новой и предыдущей папок используй `T3/evaluate_night.sh` в окружении, где уже работает локальный MuJoCo через Docker:
+### Перенос и пакетная проверка
+
+С Windows перенеси папку прогона целиком. Для серии A/B сохрани подкаталоги обеих веток, продолжения, `decision.json` и `batch.log`. Для сборки нужны `walk_these_ways.npz`, папка `checkpoints` с `ac_weights_last.pt`, `body_latest.jit` и `adaptation_module_latest.jit`, а также `experiment.txt`, `training.patch`, `dependencies.txt`, `initial-checkpoint.sha256`, `trained-checkpoints.sha256` и `training.log`. Сохрани вместе с ними `metrics.jsonl` и, если они есть, `validation.jsonl`, `validation-summary.json` и `wandb_status.json`. Офлайн-журнал в `wandb/` нужен для последующей синхронизации.
+
+Из корня проекта в Ubuntu подставь имя папки, напечатанное тренером после завершения.
 
 ```bash
-bash T3/evaluate_night.sh --count 3 /path/to/new-night /path/to/previous-night
-bash T3/evaluate_night.sh --count 10 /path/to/finalist-run /path/to/other-finalist-run
+batch=straightness-20261128T231629Z-0hrWvA
+tar -czf "$batch.tar.gz" -C output/t3-training "$batch"
 ```
 
-Первая команда даёт быстрый отбор. Во вторую подставь пути к 2–3 лучшим прогонам из таблицы результатов. При необходимости укажи `--launcher` и `--sim-image`. Итоги, контрольные суммы использованных весов и записи эпизодов лежат в `output/t3-training/evaluation-*`. Больше успешных эпизодов важнее времени. При равном числе успехов скрипт сравнивает медианное время до 3 м.
+На Mac распакуй архив из корня проекта.
+
+```bash
+mkdir -p output/t3-training
+tar -xzf /путь/к/straightness-20261128T231629Z-0hrWvA.tar.gz -C output/t3-training
+```
+
+В оболочке с Docker передай оценщику отдельные `run-*` или родительские каталоги. Для сравнения по сносу подготовь `sim_dir` и `sim_image` по [инструкции запуска T3](README.md#локальный-запуск).
+
+```bash
+bash T3/evaluate_night.sh --validated --launcher "$sim_dir/run_local.py" --sim-image "$sim_image" \
+  --count 10 --speed 0.6 --rank-by cross-track --min-successes 10 --max-median-time 9.0 \
+  --baseline-image go1-participant:t3 output/t3-training/straightness-ИМЯ_ПРОГОНА
+```
+
+Для быстрого отбора можно начать с `--count 3` и `--min-successes 3`. По умолчанию оценщик ранжирует по числу успехов, затем по медианному времени. В режиме `--rank-by cross-track` после числа успехов учитывается медианный пиковый снос. Результаты и трассы лежат в `output/t3-training/evaluation-*`. В `summary.json` поле `best_trained_beating_baseline` указывает прошедшего заданные пороги кандидата с меньшим медианным пиковым сносом и худшим пиковым сносом не выше стока. Для расчёта по готовой серии используй `python3 T3/straight_metrics.py /path/to/series`.
