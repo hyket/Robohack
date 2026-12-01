@@ -1,27 +1,29 @@
 # Unitree Go1 · Participant
 
-Контейнер Participant поддерживает T3 и проверку допуска T1. Образ рассчитан на `linux/amd64` и включает Ubuntu 22.04, ROS 2 Humble и Eclipse Cyclone DDS (`rmw_cyclonedds_cpp`). Контейнер работает с UID/GID `10001:10001`.
+Контейнер Participant поддерживает T3, T5 и проверку допуска T1. Образ рассчитан на `linux/amd64` и включает Ubuntu 22.04, ROS 2 Humble и Eclipse Cyclone DDS (`rmw_cyclonedds_cpp`). Контейнер работает с UID/GID `10001:10001`.
 
 `/entrypoint.sh T3` запускает обученную авторами Walk These Ways политику Go1 и Safety Block из T2. Запуск публичного симулятора, запись видео и обучение описаны в [руководстве T3](T3/README.md). [Отдельный образ T2](T2/t2_checked/README.md) собирается из своего Dockerfile.
+
+`/entrypoint.sh T5` запускает одометрию T4, SLAM Toolbox, Nav2 и распознавание ArUco на пяти камерах. Команды для публичной трассы и измерения результата приведены в [руководстве T5](T5/README.md).
 
 План разработки и проверки всех пяти заданий, связи между ними и порядок сдачи собраны в [руководстве по заочному этапу](Docs/GUIDE.md). Для изучения с нуля откройте в браузере [HTML-учебник](Docs/GUIDE.html). В нём есть введение перед каждым заданием, схемы обмена между узлами и вопросы для самопроверки.
 
 ## Сборка и проверка
 
-Сборка загружает зависимости ROS 2 и MuJoCo. Для запуска все зависимости и веса уже находятся внутри образа.
+Сборка загружает зависимости ROS 2, Nav2 и MuJoCo. Для запуска все зависимости и веса уже находятся внутри образа.
 
 ```sh
-docker buildx build --platform linux/amd64 --load -t go1-participant:t3 .
-docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' go1-participant:t3
+docker buildx build --platform linux/amd64 --load -t go1-participant:t5 .
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' go1-participant:t5
 time docker run --rm --pull never --platform linux/amd64 --network none \
   --cap-drop ALL --security-opt no-new-privileges \
-  --entrypoint /entrypoint.sh go1-participant:t3 ping
+  --entrypoint /entrypoint.sh go1-participant:t5 ping
 ```
 
 Ожидаемый ответ с кодом завершения `0` за 10 секунд или быстрее.
 
 ```json
-{"protocol_version":"1.0","supported_tasks":["T3"],"self_trained_rl":false,"preferred_speed_mps":0.6}
+{"protocol_version":"1.0","supported_tasks":["T3","T5"],"self_trained_rl":false,"preferred_speed_mps":0.6}
 ```
 
 ## Публикация

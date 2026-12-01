@@ -2,8 +2,8 @@
 
 ## Контейнер Participant
 
-Контейнер поддерживает проверку допуска T1 и режим T3. Команда `/entrypoint.sh ping`
-возвращает JSON протокола `1.0` с `supported_tasks=["T3"]`.
+Контейнер поддерживает проверку допуска T1 и режимы T3 и T5. Команда `/entrypoint.sh ping`
+возвращает JSON протокола `1.0` с `supported_tasks=["T3","T5"]`.
 
 | Компонент | Текущая реализация |
 | --- | --- |
@@ -11,8 +11,10 @@
 | Базовый образ | `ros:humble-ros-base-jammy`, закреплён по SHA-256 digest |
 | Робототехнический фреймворк | ROS 2 Humble |
 | Транспорт ROS 2 | Eclipse Cyclone DDS, пакет `ros-humble-rmw-cyclonedds-cpp`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` |
-| Точка входа | Скрипт `/entrypoint.sh`, аргумент по умолчанию `ping`, режим `T3` запускает политику и Safety Block |
+| Точка входа | Скрипт `/entrypoint.sh`, аргумент по умолчанию `ping`, режимы `T3` и `T5` |
 | Политика T3 | Walk These Ways для Go1, веса `.npz`, инференс на CPU в NumPy |
+| Навигация T5 | Лидарно-инерциальная одометрия T4, SLAM Toolbox, Smac 2D и DWB в Nav2 |
+| Распознавание T5 | OpenCV ArUco, словарь `DICT_4X4_50`, пять RGB-потоков |
 | Пользователь | `participant`, UID/GID `10001:10001` |
 | Сборка и проверка | Docker Buildx и запуск `ping` без сети |
 

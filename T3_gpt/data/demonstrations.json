@@ -1,0 +1,1831 @@
+{
+  "source_weights": "/Users/nikita/code/Robohack/T3_gpt/data/v0-ppo-control-200.npz",
+  "source_sha256": "2fb703d36a997c71e07416b62b965eb4e7e716869b773804701e064d9f2eb586",
+  "simulator_revision": "3473f086fd8a111592b4b9d822500c79f20c811a",
+  "mujoco_version": "3.3.7",
+  "heading_gain": 2.4,
+  "fixed_duration_s": 8.0,
+  "fixed_tracking_window_s": [
+    3.5,
+    5.5
+  ],
+  "velocity_window_s": 0.4,
+  "transition_duration_s": 1.0,
+  "safety_block": true,
+  "rows": 9400,
+  "anchor_rows": 4700,
+  "teacher_rows": 4700,
+  "transition_rows": 1408,
+  "coverage": {
+    "0.1": {
+      "nominal": "improving",
+      "held": "improving"
+    },
+    "0.2": {
+      "nominal": "improving",
+      "held": "improving"
+    },
+    "0.4": {
+      "nominal": "improving",
+      "held": "improving"
+    },
+    "0.6": {
+      "nominal": "improving",
+      "held": "improving"
+    },
+    "profile": {
+      "nominal": "improving",
+      "held": "improving"
+    }
+  },
+  "courses": [
+    {
+      "scenario": {
+        "id": "nominal",
+        "family": "distillation"
+      },
+      "fixed_speed_mps": 0.1,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 0,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.266585841490749,
+          "signed_error_mps": 0.07456819853334161,
+          "tracking_mae_mps": 0.07456819853334161,
+          "tracking_rmse_mps": 0.07463540994213078,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.17456819853334163,
+              "signed_error_mps": 0.07456819853334161,
+              "tracking_mae_mps": 0.07456819853334161
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 1,
+          "teacher": {
+            "name": "calibration",
+            "forward": [
+              0.035,
+              0.16,
+              0.55,
+              0.96
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.3003670520408016,
+          "signed_error_mps": 0.041504024833826474,
+          "tracking_mae_mps": 0.041504024833826474,
+          "tracking_rmse_mps": 0.041609830984636546,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.14150402483382646,
+              "signed_error_mps": 0.041504024833826474,
+              "tracking_mae_mps": 0.041504024833826474
+            }
+          ],
+          "classification": "improving_with_extra_drift",
+          "included": false,
+          "tracking_improvement_mps": 0.033064173699515136,
+          "peak_drift_delta_m": 0.03378121055005262
+        },
+        {
+          "episode": 2,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.21045597812507177,
+          "signed_error_mps": 0.03815294653533994,
+          "tracking_mae_mps": 0.03815294653533994,
+          "tracking_rmse_mps": 0.038271627478353484,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.13815294653533994,
+              "signed_error_mps": 0.03815294653533994,
+              "tracking_mae_mps": 0.03815294653533994
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.03641525199800167,
+          "peak_drift_delta_m": -0.05612986336567721
+        },
+        {
+          "episode": 3,
+          "teacher": {
+            "name": "fast-ramp",
+            "forward": [
+              0.02,
+              0.145,
+              0.57,
+              0.94
+            ],
+            "lateral": [
+              -0.055,
+              -0.065,
+              0.015,
+              0.07
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.1451469539967612,
+          "signed_error_mps": 0.02706180976955866,
+          "tracking_mae_mps": 0.02706180976955866,
+          "tracking_rmse_mps": 0.027233353630219732,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.12706180976955866,
+              "signed_error_mps": 0.02706180976955866,
+              "tracking_mae_mps": 0.02706180976955866
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.04750638876378295,
+          "peak_drift_delta_m": -0.12143888749398779
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "held",
+        "family": "distillation",
+        "start_hold_s": 0.24,
+        "control_intervals_ms": [
+          10,
+          12,
+          10,
+          14
+        ]
+      },
+      "fixed_speed_mps": 0.1,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 4,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.28675261960375215,
+          "signed_error_mps": 0.07997198574854798,
+          "tracking_mae_mps": 0.07997198574854798,
+          "tracking_rmse_mps": 0.08031313019648471,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.179971985748548,
+              "signed_error_mps": 0.07997198574854798,
+              "tracking_mae_mps": 0.07997198574854798
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 5,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.23895345818713845,
+          "signed_error_mps": 0.04450796688291913,
+          "tracking_mae_mps": 0.04450796688291913,
+          "tracking_rmse_mps": 0.04520003725372619,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.14450796688291911,
+              "signed_error_mps": 0.04450796688291913,
+              "tracking_mae_mps": 0.04450796688291913
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.03546401886562885,
+          "peak_drift_delta_m": -0.047799161416613695
+        },
+        {
+          "episode": 6,
+          "teacher": {
+            "name": "light-trim",
+            "forward": [
+              0.06,
+              0.175,
+              0.52,
+              0.79
+            ],
+            "lateral": [
+              -0.025,
+              -0.025,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.4
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.23939915989997557,
+          "signed_error_mps": 0.057529979667990006,
+          "tracking_mae_mps": 0.057529979667990006,
+          "tracking_rmse_mps": 0.05805674216895708,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.1,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.15752997966799,
+              "signed_error_mps": 0.057529979667990006,
+              "tracking_mae_mps": 0.057529979667990006
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.022442006080557977,
+          "peak_drift_delta_m": -0.04735345970377658
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "nominal",
+        "family": "distillation"
+      },
+      "fixed_speed_mps": 0.2,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 7,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.20340965686194593,
+          "signed_error_mps": 0.02532997629993543,
+          "tracking_mae_mps": 0.02532997629993543,
+          "tracking_rmse_mps": 0.025548376999307457,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.22532997629993545,
+              "signed_error_mps": 0.02532997629993543,
+              "tracking_mae_mps": 0.02532997629993543
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 8,
+          "teacher": {
+            "name": "calibration",
+            "forward": [
+              0.035,
+              0.16,
+              0.55,
+              0.96
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.22997457523425116,
+          "signed_error_mps": 0.005056599568716624,
+          "tracking_mae_mps": 0.005056599568716624,
+          "tracking_rmse_mps": 0.005983865216274913,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.20505659956871664,
+              "signed_error_mps": 0.005056599568716624,
+              "tracking_mae_mps": 0.005056599568716624
+            }
+          ],
+          "classification": "improving_with_extra_drift",
+          "included": false,
+          "tracking_improvement_mps": 0.020273376731218807,
+          "peak_drift_delta_m": 0.026564918372305235
+        },
+        {
+          "episode": 9,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.10897252556829479,
+          "signed_error_mps": 0.00047556669202876813,
+          "tracking_mae_mps": 0.0027184679082712525,
+          "tracking_rmse_mps": 0.003347695859020827,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.2004755666920288,
+              "signed_error_mps": 0.00047556669202876813,
+              "tracking_mae_mps": 0.0027184679082712525
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.02261150839166418,
+          "peak_drift_delta_m": -0.09443713129365114
+        },
+        {
+          "episode": 10,
+          "teacher": {
+            "name": "fast-ramp",
+            "forward": [
+              0.02,
+              0.145,
+              0.57,
+              0.94
+            ],
+            "lateral": [
+              -0.055,
+              -0.065,
+              0.015,
+              0.07
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.045389509037159895,
+          "signed_error_mps": -0.010316044245255297,
+          "tracking_mae_mps": 0.010316044245255297,
+          "tracking_rmse_mps": 0.010861325930805191,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.18968395575474473,
+              "signed_error_mps": -0.010316044245255297,
+              "tracking_mae_mps": 0.010316044245255297
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.015013932054680134,
+          "peak_drift_delta_m": -0.15802014782478602
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "held",
+        "family": "distillation",
+        "start_hold_s": 0.24,
+        "control_intervals_ms": [
+          10,
+          12,
+          10,
+          14
+        ]
+      },
+      "fixed_speed_mps": 0.2,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 11,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.2246840450917869,
+          "signed_error_mps": 0.029297489677363713,
+          "tracking_mae_mps": 0.029297489677363713,
+          "tracking_rmse_mps": 0.030065539907844007,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.22929748967736374,
+              "signed_error_mps": 0.029297489677363713,
+              "tracking_mae_mps": 0.029297489677363713
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 12,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.14282263321780692,
+          "signed_error_mps": 0.00485564837348075,
+          "tracking_mae_mps": 0.006157813906670645,
+          "tracking_rmse_mps": 0.008561624618236287,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.20485564837348078,
+              "signed_error_mps": 0.00485564837348075,
+              "tracking_mae_mps": 0.006157813906670645
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.02313967577069307,
+          "peak_drift_delta_m": -0.08186141187398
+        },
+        {
+          "episode": 13,
+          "teacher": {
+            "name": "light-trim",
+            "forward": [
+              0.06,
+              0.175,
+              0.52,
+              0.79
+            ],
+            "lateral": [
+              -0.025,
+              -0.025,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.4
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.17278652299834055,
+          "signed_error_mps": 0.014198852204667683,
+          "tracking_mae_mps": 0.014198852204667683,
+          "tracking_rmse_mps": 0.015837467902792408,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.2141988522046677,
+              "signed_error_mps": 0.014198852204667683,
+              "tracking_mae_mps": 0.014198852204667683
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.01509863747269603,
+          "peak_drift_delta_m": -0.05189752209344636
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "nominal",
+        "family": "distillation"
+      },
+      "fixed_speed_mps": 0.4,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 14,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.07058006306292144,
+          "signed_error_mps": -0.07527286801193575,
+          "tracking_mae_mps": 0.07527286801193575,
+          "tracking_rmse_mps": 0.07534632332817517,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.32472713198806424,
+              "signed_error_mps": -0.07527286801193575,
+              "tracking_mae_mps": 0.07527286801193575
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 15,
+          "teacher": {
+            "name": "calibration",
+            "forward": [
+              0.035,
+              0.16,
+              0.55,
+              0.96
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.01224651452697563,
+          "signed_error_mps": 0.0019852011545877287,
+          "tracking_mae_mps": 0.003050530334562232,
+          "tracking_rmse_mps": 0.003755743636592233,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.4019852011545878,
+              "signed_error_mps": 0.0019852011545877287,
+              "tracking_mae_mps": 0.003050530334562232
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.07222233767737352,
+          "peak_drift_delta_m": -0.058333548535945814
+        },
+        {
+          "episode": 16,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.002168414500534739,
+          "signed_error_mps": -0.008243478362506546,
+          "tracking_mae_mps": 0.008243478362506546,
+          "tracking_rmse_mps": 0.008861258435742342,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.3917565216374935,
+              "signed_error_mps": -0.008243478362506546,
+              "tracking_mae_mps": 0.008243478362506546
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.0670293896494292,
+          "peak_drift_delta_m": -0.06841164856238671
+        },
+        {
+          "episode": 17,
+          "teacher": {
+            "name": "fast-ramp",
+            "forward": [
+              0.02,
+              0.145,
+              0.57,
+              0.94
+            ],
+            "lateral": [
+              -0.055,
+              -0.065,
+              0.015,
+              0.07
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.022500270899587838,
+          "signed_error_mps": 0.014854813317710677,
+          "tracking_mae_mps": 0.014854813317710677,
+          "tracking_rmse_mps": 0.015179131253569641,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.41485481331771074,
+              "signed_error_mps": 0.014854813317710677,
+              "tracking_mae_mps": 0.014854813317710677
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.06041805469422507,
+          "peak_drift_delta_m": -0.04807979216333361
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "held",
+        "family": "distillation",
+        "start_hold_s": 0.24,
+        "control_intervals_ms": [
+          10,
+          12,
+          10,
+          14
+        ]
+      },
+      "fixed_speed_mps": 0.4,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 18,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.08733148854995648,
+          "signed_error_mps": -0.07495552234548754,
+          "tracking_mae_mps": 0.07495552234548754,
+          "tracking_rmse_mps": 0.0751506708485837,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.32504447765451244,
+              "signed_error_mps": -0.07495552234548754,
+              "tracking_mae_mps": 0.07495552234548754
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 19,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.009381150984529144,
+          "signed_error_mps": -0.01090904477032495,
+          "tracking_mae_mps": 0.0111038889816865,
+          "tracking_rmse_mps": 0.012247943895606026,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.389090955229675,
+              "signed_error_mps": -0.01090904477032495,
+              "tracking_mae_mps": 0.0111038889816865
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.06385163336380104,
+          "peak_drift_delta_m": -0.07795033756542734
+        },
+        {
+          "episode": 20,
+          "teacher": {
+            "name": "light-trim",
+            "forward": [
+              0.06,
+              0.175,
+              0.52,
+              0.79
+            ],
+            "lateral": [
+              -0.025,
+              -0.025,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.4
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.014920028119716516,
+          "signed_error_mps": -0.01591927435923474,
+          "tracking_mae_mps": 0.01591927435923474,
+          "tracking_rmse_mps": 0.01685357782865637,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.4,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.38408072564076523,
+              "signed_error_mps": -0.01591927435923474,
+              "tracking_mae_mps": 0.01591927435923474
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.0590362479862528,
+          "peak_drift_delta_m": -0.07241146043023997
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "nominal",
+        "family": "distillation"
+      },
+      "fixed_speed_mps": 0.6,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 21,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.03798584705558012,
+          "signed_error_mps": -0.17230145156123663,
+          "tracking_mae_mps": 0.17230145156123663,
+          "tracking_rmse_mps": 0.1723267813005053,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.4276985484387633,
+              "signed_error_mps": -0.17230145156123663,
+              "tracking_mae_mps": 0.17230145156123663
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 22,
+          "teacher": {
+            "name": "calibration",
+            "forward": [
+              0.035,
+              0.16,
+              0.55,
+              0.96
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.15292243382066845,
+          "signed_error_mps": 0.0005517061080677083,
+          "tracking_mae_mps": 0.003020598488257568,
+          "tracking_rmse_mps": 0.0034623930937071846,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.6005517061080676,
+              "signed_error_mps": 0.0005517061080677083,
+              "tracking_mae_mps": 0.003020598488257568
+            }
+          ],
+          "classification": "improving_with_extra_drift",
+          "included": false,
+          "tracking_improvement_mps": 0.16928085307297908,
+          "peak_drift_delta_m": 0.11493658676508833
+        },
+        {
+          "episode": 23,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.0027354962864392027,
+          "signed_error_mps": -0.046696411084085475,
+          "tracking_mae_mps": 0.046696411084085475,
+          "tracking_rmse_mps": 0.04676507438026053,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.5533035889159145,
+              "signed_error_mps": -0.046696411084085475,
+              "tracking_mae_mps": 0.046696411084085475
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.12560504047715115,
+          "peak_drift_delta_m": -0.03525035076914092
+        },
+        {
+          "episode": 24,
+          "teacher": {
+            "name": "fast-ramp",
+            "forward": [
+              0.02,
+              0.145,
+              0.57,
+              0.94
+            ],
+            "lateral": [
+              -0.055,
+              -0.065,
+              0.015,
+              0.07
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.056012479221743475,
+          "signed_error_mps": 0.0041323057065729965,
+          "tracking_mae_mps": 0.004342514210089916,
+          "tracking_rmse_mps": 0.00527690355468775,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.604132305706573,
+              "signed_error_mps": 0.0041323057065729965,
+              "tracking_mae_mps": 0.004342514210089916
+            }
+          ],
+          "classification": "improving_with_extra_drift",
+          "included": false,
+          "tracking_improvement_mps": 0.16795893735114673,
+          "peak_drift_delta_m": 0.018026632166163355
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "held",
+        "family": "distillation",
+        "start_hold_s": 0.24,
+        "control_intervals_ms": [
+          10,
+          12,
+          10,
+          14
+        ]
+      },
+      "fixed_speed_mps": 0.6,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 25,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.036383756529593414,
+          "signed_error_mps": -0.17644552406060754,
+          "tracking_mae_mps": 0.17644552406060754,
+          "tracking_rmse_mps": 0.17654983844274236,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.42355447593939244,
+              "signed_error_mps": -0.17644552406060754,
+              "tracking_mae_mps": 0.17644552406060754
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 26,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.035766268113451016,
+          "signed_error_mps": -0.06149821338804165,
+          "tracking_mae_mps": 0.06149821338804165,
+          "tracking_rmse_mps": 0.06193135741527785,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.5385017866119582,
+              "signed_error_mps": -0.06149821338804165,
+              "tracking_mae_mps": 0.06149821338804165
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.11494731067256589,
+          "peak_drift_delta_m": -0.0006174884161423977
+        },
+        {
+          "episode": 27,
+          "teacher": {
+            "name": "light-trim",
+            "forward": [
+              0.06,
+              0.175,
+              0.52,
+              0.79
+            ],
+            "lateral": [
+              -0.025,
+              -0.025,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.4
+          },
+          "frames": 400,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 8.0,
+          "peak_drift_m": 0.019693099773757022,
+          "signed_error_mps": -0.08284870131355164,
+          "tracking_mae_mps": 0.08284870131355164,
+          "tracking_rmse_mps": 0.08315012191827675,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.6,
+              "start_s": 3.5,
+              "end_s": 5.5,
+              "achieved_mps": 0.5171512986864483,
+              "signed_error_mps": -0.08284870131355164,
+              "tracking_mae_mps": 0.08284870131355164
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.0935968227470559,
+          "peak_drift_delta_m": -0.01669065675583639
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "nominal",
+        "family": "distillation"
+      },
+      "fixed_speed_mps": null,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 28,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.22729662899391836,
+          "signed_error_mps": -0.031025993807918015,
+          "tracking_mae_mps": 0.06835551894214983,
+          "tracking_rmse_mps": 0.09930605346779024,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.5,
+              "end_s": 6.5,
+              "achieved_mps": 0.24089440401169934,
+              "signed_error_mps": 0.04089440401169936,
+              "tracking_mae_mps": 0.04089440401169936
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.5,
+              "end_s": 11.5,
+              "achieved_mps": 0.4287885860265839,
+              "signed_error_mps": -0.17121141397341616,
+              "tracking_mae_mps": 0.17121141397341616
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.2257008343347976,
+              "signed_error_mps": 0.025700834334797574,
+              "tracking_mae_mps": 0.0257727484435775
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.010779728508024432,
+              "signed_error_mps": -0.010779728508024432,
+              "tracking_mae_mps": 0.010779728508024432
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 29,
+          "teacher": {
+            "name": "calibration",
+            "forward": [
+              0.035,
+              0.16,
+              0.55,
+              0.96
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.16690796770915195,
+          "signed_error_mps": 0.005375902013110077,
+          "tracking_mae_mps": 0.012936173313244526,
+          "tracking_rmse_mps": 0.03463900910242117,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.5,
+              "end_s": 6.5,
+              "achieved_mps": 0.21917749813477458,
+              "signed_error_mps": 0.019177498134774533,
+              "tracking_mae_mps": 0.02099860808741662
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.5,
+              "end_s": 11.5,
+              "achieved_mps": 0.6020973671889718,
+              "signed_error_mps": 0.002097367188971939,
+              "tracking_mae_mps": 0.008246975213587372
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.20396446609005758,
+              "signed_error_mps": 0.0039644660900575905,
+              "tracking_mae_mps": 0.01088722515992021
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.010612421757193055,
+              "signed_error_mps": -0.010612421757193055,
+              "tracking_mae_mps": 0.010612421757193055
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.05541934562890531,
+          "peak_drift_delta_m": -0.060388661284766415
+        },
+        {
+          "episode": 30,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.10023057974623913,
+          "signed_error_mps": -0.00977261081489881,
+          "tracking_mae_mps": 0.0322539497678279,
+          "tracking_rmse_mps": 0.06868443589719213,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.5,
+              "end_s": 6.5,
+              "achieved_mps": 0.21432182454893467,
+              "signed_error_mps": 0.01432182454893469,
+              "tracking_mae_mps": 0.018701765454618876
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.5,
+              "end_s": 11.5,
+              "achieved_mps": 0.5343938507719126,
+              "signed_error_mps": -0.06560614922808736,
+              "tracking_mae_mps": 0.06560614922808736
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.22226451264967367,
+              "signed_error_mps": 0.02226451264967366,
+              "tracking_mae_mps": 0.024967860060455118
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.010295552298204854,
+              "signed_error_mps": -0.010295552298204854,
+              "tracking_mae_mps": 0.010295552298204854
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.03610156917432193,
+          "peak_drift_delta_m": -0.12706604924767922
+        },
+        {
+          "episode": 31,
+          "teacher": {
+            "name": "fast-ramp",
+            "forward": [
+              0.02,
+              0.145,
+              0.57,
+              0.94
+            ],
+            "lateral": [
+              -0.055,
+              -0.065,
+              0.015,
+              0.07
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.0666297822174109,
+          "signed_error_mps": -0.0014500276898383212,
+          "tracking_mae_mps": 0.026525752508750364,
+          "tracking_rmse_mps": 0.06555962506315836,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.5,
+              "end_s": 6.5,
+              "achieved_mps": 0.2027943645659173,
+              "signed_error_mps": 0.0027943645659172555,
+              "tracking_mae_mps": 0.024741265063559458
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.5,
+              "end_s": 11.5,
+              "achieved_mps": 0.5827718798636752,
+              "signed_error_mps": -0.017228120136324784,
+              "tracking_mae_mps": 0.03145396613097317
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.21496653772863478,
+              "signed_error_mps": 0.014966537728634809,
+              "tracking_mae_mps": 0.03278962793625942
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.010018074221536982,
+              "signed_error_mps": -0.010018074221536982,
+              "tracking_mae_mps": 0.010018074221536982
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.04182976643339947,
+          "peak_drift_delta_m": -0.16066684677650747
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "id": "held",
+        "family": "distillation",
+        "start_hold_s": 0.24,
+        "control_intervals_ms": [
+          10,
+          12,
+          10,
+          14
+        ]
+      },
+      "fixed_speed_mps": null,
+      "coverage": "improving",
+      "episodes": [
+        {
+          "episode": 32,
+          "teacher": {
+            "name": "v0-anchor",
+            "forward": [
+              0.1,
+              0.2,
+              0.4,
+              0.6
+            ],
+            "lateral": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "ramp_s": 0.0
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.2556524293047472,
+          "signed_error_mps": -0.0299433160954325,
+          "tracking_mae_mps": 0.07094858830311482,
+          "tracking_rmse_mps": 0.10096071761898523,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.504,
+              "end_s": 6.508,
+              "achieved_mps": 0.24277104452532397,
+              "signed_error_mps": 0.042771044525323924,
+              "tracking_mae_mps": 0.042771044525323924
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.508,
+              "end_s": 11.5,
+              "achieved_mps": 0.4249460202617884,
+              "signed_error_mps": -0.17505397973821155,
+              "tracking_mae_mps": 0.17505397973821155
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.23020070332813225,
+              "signed_error_mps": 0.030200703328132218,
+              "tracking_mae_mps": 0.030200703328132218
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.011181963057436168,
+              "signed_error_mps": -0.011181963057436168,
+              "tracking_mae_mps": 0.011181963057436168
+            }
+          ],
+          "classification": "anchor",
+          "included": true
+        },
+        {
+          "episode": 33,
+          "teacher": {
+            "name": "moderate-ramp",
+            "forward": [
+              0.035,
+              0.16,
+              0.53,
+              0.84
+            ],
+            "lateral": [
+              -0.03,
+              -0.04,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.65
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.121883772599937,
+          "signed_error_mps": -0.010778768744577597,
+          "tracking_mae_mps": 0.03674647764742957,
+          "tracking_rmse_mps": 0.07003230607635287,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.504,
+              "end_s": 6.508,
+              "achieved_mps": 0.2168844183477339,
+              "signed_error_mps": 0.016884418347733843,
+              "tracking_mae_mps": 0.020665909118946047
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.508,
+              "end_s": 11.5,
+              "achieved_mps": 0.5230238694059536,
+              "signed_error_mps": -0.07697613059404637,
+              "tracking_mae_mps": 0.07697613059404637
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.2270081877905077,
+              "signed_error_mps": 0.027008187790507687,
+              "tracking_mae_mps": 0.027864190622855466
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.010716619069044917,
+              "signed_error_mps": -0.010716619069044917,
+              "tracking_mae_mps": 0.010716619069044917
+            }
+          ],
+          "classification": "improving",
+          "included": true,
+          "tracking_improvement_mps": 0.03420211065568525,
+          "peak_drift_delta_m": -0.1337686567048102
+        },
+        {
+          "episode": 34,
+          "teacher": {
+            "name": "light-trim",
+            "forward": [
+              0.06,
+              0.175,
+              0.52,
+              0.79
+            ],
+            "lateral": [
+              -0.025,
+              -0.025,
+              0.0,
+              0.045
+            ],
+            "ramp_s": 0.4
+          },
+          "frames": 750,
+          "status": "complete",
+          "fall_condition": null,
+          "elapsed_sim_s": 19.5,
+          "peak_drift_m": 0.1867411573578246,
+          "signed_error_mps": -0.012010191034258986,
+          "tracking_mae_mps": 0.04180913457598657,
+          "tracking_rmse_mps": 0.06764420694268244,
+          "safety_rejections": 0,
+          "disturbances_verified": true,
+          "phases": [
+            {
+              "command_mps": 0.2,
+              "start_s": 1.504,
+              "end_s": 6.508,
+              "achieved_mps": 0.2267300405351446,
+              "signed_error_mps": 0.026730040535144592,
+              "tracking_mae_mps": 0.026990998983240855
+            },
+            {
+              "command_mps": 0.6,
+              "start_s": 6.508,
+              "end_s": 11.5,
+              "achieved_mps": 0.5097649161323752,
+              "signed_error_mps": -0.09023508386762473,
+              "tracking_mae_mps": 0.09023508386762473
+            },
+            {
+              "command_mps": 0.2,
+              "start_s": 11.5,
+              "end_s": 16.5,
+              "achieved_mps": 0.22600216676267948,
+              "signed_error_mps": 0.026002166762679413,
+              "tracking_mae_mps": 0.026335399227664508
+            },
+            {
+              "command_mps": 0.0,
+              "start_s": 16.5,
+              "end_s": 19.5,
+              "achieved_mps": -0.010902656513507214,
+              "signed_error_mps": -0.010902656513507214,
+              "tracking_mae_mps": 0.010902656513507214
+            }
+          ],
+          "classification": "improving",
+          "included": false,
+          "tracking_improvement_mps": 0.02913945372712825,
+          "peak_drift_delta_m": -0.06891127194692259
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include "nav2_behaviors/timed_behavior.hpp"
@@ -16,7 +17,6 @@ using nav2_behaviors::Status;
 class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Spin>
 {
   using Pose = geometry_msgs::msg::Pose2D;
-  static constexpr double forward_step_ = 0.16;
 
   static double angleDifference(double target, double current)
   {
@@ -37,177 +37,185 @@ class PathAlignment : public nav2_behaviors::TimedBehavior<nav2_msgs::action::Sp
     return true;
   }
 
+  static Pose offsetPose(const Pose & start, double heading, double forward, double lateral)
+  {
+    Pose pose = start;
+    pose.x += forward * std::cos(heading) - lateral * std::sin(heading);
+    pose.y += forward * std::sin(heading) + lateral * std::cos(heading);
+    return pose;
+  }
+
   bool isSweepClear(const Pose & from, const Pose & to)
   {
     const double heading_change = angleDifference(to.theta, from.theta);
-    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(
-      std::hypot(to.x - from.x, to.y - from.y) / 0.02, std::abs(heading_change) / 0.04))));
-    Pose sample;
+    // Bound the motion of the footprint edge as well as that of its center.
+    const double edge_travel = std::hypot(to.x - from.x, to.y - from.y) +
+      0.44 * std::abs(heading_change);
+    const int steps = std::max(1, static_cast<int>(std::ceil(edge_travel / 0.0125)));
     for (int i = 0; i <= steps; ++i) {
       const double fraction = static_cast<double>(i) / steps;
+      Pose sample;
       sample.x = from.x + fraction * (to.x - from.x);
       sample.y = from.y + fraction * (to.y - from.y);
       sample.theta = from.theta + fraction * heading_change;
-      if (!collision_checker_->isCollisionFree(sample, i == 0)) {
+      if (!collision_checker_->isCollisionFree(sample, false)) {
         return false;
       }
     }
     return true;
   }
 
+  // Use shifted and rotated copies only to rank maneuvers that already have a
+  // collision-free nominal sweep. This leaves narrow, physically viable gaps usable.
+  double poseMargin(const Pose & pose)
+  {
+    double margin = 0.0;
+    for (double offset : {0.025, 0.05, 0.075}) {
+      Pose left_yaw = pose;
+      Pose right_yaw = pose;
+      left_yaw.theta += offset / 0.44;
+      right_yaw.theta -= offset / 0.44;
+      if (!collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, 0, offset), false) ||
+        !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, 0, -offset), false) ||
+        !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, offset, 0), false) ||
+        !collision_checker_->isCollisionFree(offsetPose(pose, pose.theta, -offset, 0), false) ||
+        !collision_checker_->isCollisionFree(left_yaw, false) ||
+        !collision_checker_->isCollisionFree(right_yaw, false))
+      {
+        break;
+      }
+      margin = offset;
+    }
+    return margin;
+  }
+
   Status onRun(const std::shared_ptr<const nav2_msgs::action::Spin::Goal> goal) override
   {
     Pose current;
-    if (!std::isfinite(goal->target_yaw) || !readPose(current)) {
+    if (!std::isfinite(goal->target_yaw) || !readPose(current) ||
+      !collision_checker_->isCollisionFree(current, true))
+    {
       return Status::FAILED;
     }
     deadline_ = clock_->now() + rclcpp::Duration(goal->time_allowance);
-    advance_after_turn_ = false;
-    // A route that doubles back must not trigger an about-face in a tight passage.
-    const double requested_turn = std::clamp(angleDifference(goal->target_yaw, 0.0), -0.75, 0.75);
-    if (selectTurnAndAdvance(current, requested_turn)) {
-      return Status::SUCCEEDED;
-    }
-
-    // Test smaller turns and both sides of the route before moving away from it.
-    const double sign = std::copysign(1.0, requested_turn);
-    for (const double angle : {0.18, 0.30, 0.55, 0.75}) {
-      if (selectTurnAndAdvance(current, sign * angle) ||
-        selectTurnAndAdvance(current, -sign * angle))
-      {
-        return Status::SUCCEEDED;
+    const double route_turn = angleDifference(goal->target_yaw, 0.0);
+    const double route_heading = current.theta + route_turn;
+    const double initial_margin = poseMargin(current);
+    if (!selectManeuver(current, current, route_heading, initial_margin)) {
+      // Some wedged approaches need a short turn away from the path before a
+      // sidestep or retreat will fit. Re-align with the route after repositioning.
+      bool found = false;
+      const double sign = std::copysign(1.0, route_turn);
+      for (double offset : {-0.16, 0.16, -0.30, 0.30}) {
+        Pose pivot = current;
+        pivot.theta += sign * offset;
+        if (isSweepClear(current, pivot) && selectManeuver(current, pivot, route_heading, initial_margin)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        RCLCPP_WARN(logger_, "No collision-free reposition, turn and path advance");
+        return Status::FAILED;
       }
     }
-    if (std::abs(requested_turn) >= 0.15) {
-      target_heading_ = current.theta + requested_turn;
-      if (selectTranslation(current, true)) {
-        return Status::SUCCEEDED;
-      }
-    }
-    target_heading_ = current.theta;
-    return selectTranslation(current, false) ? Status::SUCCEEDED : Status::FAILED;
+    next_ = 0;
+    RCLCPP_INFO(logger_, "Path recovery: pivot %.2f rad, reposition %.2f m, turn %.2f rad, advance %.2f m",
+      angleDifference(waypoints_[0].theta, current.theta),
+      std::hypot(waypoints_[1].x - current.x, waypoints_[1].y - current.y),
+      angleDifference(waypoints_[2].theta, waypoints_[1].theta),
+      std::hypot(waypoints_[3].x - waypoints_[2].x, waypoints_[3].y - waypoints_[2].y));
+    return Status::SUCCEEDED;
   }
 
-  static Pose forwardTarget(const Pose & pose)
+  bool selectManeuver(const Pose & current, const Pose & pivot, double route_heading, double initial_margin)
   {
-    Pose target = pose;
-    target.x += forward_step_ * std::cos(pose.theta);
-    target.y += forward_step_ * std::sin(pose.theta);
-    return target;
-  }
-
-  bool selectTurnAndAdvance(const Pose & current, double angle)
-  {
-    Pose turn = current;
-    turn.theta += angle;
-    if (!isSweepClear(current, turn) || !isSweepClear(turn, forwardTarget(turn))) {
-      return false;
-    }
-    target_heading_ = turn.theta;
-    translating_ = false;
-    advance_after_turn_ = true;
-    RCLCPP_INFO(logger_, "Path recovery: turn in place %.2f rad, then move forward %.2f m",
-      angle, forward_step_);
-    return true;
-  }
-
-  bool selectTranslation(const Pose & current, bool turn_after_translation)
-  {
-    const double cos_yaw = std::cos(current.theta);
-    const double sin_yaw = std::sin(current.theta);
-    constexpr double diagonal = 0.7071067811865476;
-    constexpr std::array<std::array<double, 2>, 8> directions{{
-      {1.0, 0.0}, {diagonal, -diagonal}, {diagonal, diagonal},
-      {0.0, -1.0}, {0.0, 1.0}, {-diagonal, -diagonal}, {-diagonal, diagonal}, {-1.0, 0.0}}};
-    for (const double distance : {0.10, 0.16, 0.22, 0.28}) {
-      for (const auto & direction : directions) {
-        Pose offset = current;
-        offset.x += distance * (direction[0] * cos_yaw - direction[1] * sin_yaw);
-        offset.y += distance * (direction[0] * sin_yaw + direction[1] * cos_yaw);
-        Pose turn = offset;
-        turn.theta = target_heading_;
-        if (isSweepClear(current, offset) &&
-          (!turn_after_translation || isSweepClear(offset, turn)))
-        {
-          translation_target_ = offset;
-          translating_ = true;
-          turn_after_translation_ = turn_after_translation;
-          RCLCPP_INFO(
-            logger_, "Path recovery translation: forward %.2f m, lateral %.2f m, turn %.2f rad",
-            distance * direction[0], distance * direction[1],
-            angleDifference(target_heading_, current.theta));
-          return true;
+    const double route_turn = angleDifference(route_heading, current.theta);
+    const double bounded_turn = std::clamp(route_turn, -0.75, 0.75);
+    double best = -std::numeric_limits<double>::infinity();
+    for (double retreat : {0.0, 0.14, 0.28}) {
+      for (double lateral : {0.0, -0.08, 0.08, -0.16, 0.16}) {
+        const Pose stage = offsetPose(pivot, route_heading, -retreat, lateral);
+        if (!isSweepClear(pivot, stage)) {
+          continue;
+        }
+        for (double turn_fraction : {1.0, 0.5, 0.0}) {
+          Pose aligned = stage;
+          aligned.theta = current.theta + bounded_turn * turn_fraction;
+          if (!isSweepClear(stage, aligned)) {
+            continue;
+          }
+          for (double advance : {0.34, 0.22, 0.14}) {
+            const Pose end = offsetPose(aligned, route_heading, advance, 0.0);
+            if (!isSweepClear(aligned, end)) {
+              continue;
+            }
+            const Pose mid = offsetPose(aligned, route_heading, 0.5 * advance, 0.0);
+            const double margin = std::min(poseMargin(mid), poseMargin(end));
+            const double yaw_error = std::abs(angleDifference(route_heading, aligned.theta));
+            if (advance - retreat < 0.04 && margin <= initial_margin &&
+              std::abs(route_turn) - yaw_error < 0.12)
+            {
+              continue;
+            }
+            const double score = advance - retreat + 3.0 * margin -
+              0.35 * std::hypot(retreat, lateral) - 0.20 * yaw_error;
+            if (score > best) {
+              best = score;
+              waypoints_ = {pivot, stage, aligned, end};
+            }
+          }
         }
       }
     }
-    if (!turn_after_translation) {
-      RCLCPP_WARN(logger_, "No collision-free path recovery translation");
-    }
-    return false;
+    return std::isfinite(best);
   }
 
   Status onCycleUpdate() override
   {
     Pose current;
-    if (clock_->now() >= deadline_ || !readPose(current)) {
+    if (clock_->now() >= deadline_ || !readPose(current) ||
+      !collision_checker_->isCollisionFree(current, true))
+    {
       stopRobot();
       return Status::FAILED;
     }
-
-    geometry_msgs::msg::Twist cmd;
-    if (translating_) {
-      const double dx = translation_target_.x - current.x;
-      const double dy = translation_target_.y - current.y;
-      const double distance = std::hypot(dx, dy);
-      if (distance > 0.025) {
-        Pose translation = translation_target_;
-        translation.theta = current.theta;
-        if (!isSweepClear(current, translation)) {
-          RCLCPP_WARN(logger_, "Path recovery translation is now blocked");
-          stopRobot();
-          return Status::FAILED;
-        }
-        const double speed = std::clamp(distance, 0.04, 0.06);
-        const double cos_yaw = std::cos(current.theta);
-        const double sin_yaw = std::sin(current.theta);
-        cmd.linear.x = speed * (dx * cos_yaw + dy * sin_yaw) / distance;
-        cmd.linear.y = speed * (-dx * sin_yaw + dy * cos_yaw) / distance;
-        vel_pub_->publish(cmd);
-        return Status::RUNNING;
+    const auto & target = waypoints_[next_];
+    const double dx = target.x - current.x;
+    const double dy = target.y - current.y;
+    const double distance = std::hypot(dx, dy);
+    const double error = angleDifference(target.theta, current.theta);
+    geometry_msgs::msg::Twist command;
+    if (distance > 0.018) {
+      if (!isSweepClear(current, target)) {
+        stopRobot();
+        return Status::FAILED;
       }
-      translating_ = false;
-      stopRobot();
-      return turn_after_translation_ ? Status::RUNNING : Status::SUCCEEDED;
-    }
-
-    const double error = angleDifference(target_heading_, current.theta);
-    if (std::abs(error) <= (advance_after_turn_ ? 0.04 : 0.08)) {
-      stopRobot();
-      if (advance_after_turn_) {
-        translation_target_ = forwardTarget(current);
-        advance_after_turn_ = false;
-        translating_ = true;
-        turn_after_translation_ = false;
-        return Status::RUNNING;
+      const double speed = std::clamp(distance, 0.025, 0.065);
+      const double gain = speed / distance;
+      // Track both position and heading along the same interpolated sweep we tested.
+      command.linear.x = gain * (dx * std::cos(current.theta) + dy * std::sin(current.theta));
+      command.linear.y = gain * (-dx * std::sin(current.theta) + dy * std::cos(current.theta));
+      command.angular.z = std::clamp(gain * error, -0.24, 0.24);
+    } else if (std::abs(error) > 0.035) {
+      Pose turn = current;
+      turn.theta = target.theta;
+      if (!isSweepClear(current, turn)) {
+        stopRobot();
+        return Status::FAILED;
       }
-      return Status::SUCCEEDED;
-    }
-    Pose turn = current;
-    turn.theta = target_heading_;
-    if (!isSweepClear(current, turn)) {
+      command.angular.z = std::copysign(std::clamp(std::abs(error), 0.08, 0.24), error);
+    } else {
+      ++next_;
       stopRobot();
-      return Status::FAILED;
+      return next_ == waypoints_.size() ? Status::SUCCEEDED : Status::RUNNING;
     }
-    cmd.angular.z = std::copysign(std::clamp(std::abs(error), 0.12, 0.24), error);
-    vel_pub_->publish(cmd);
+    vel_pub_->publish(command);
     return Status::RUNNING;
   }
 
-  bool translating_ = false;
-  bool turn_after_translation_ = false;
-  bool advance_after_turn_ = false;
-  Pose translation_target_;
-  double target_heading_ = 0.0;
+  std::array<Pose, 4> waypoints_;
+  std::size_t next_ = 0;
   rclcpp::Time deadline_{0, 0, RCL_ROS_TIME};
 };
 
