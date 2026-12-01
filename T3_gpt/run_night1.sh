@@ -30,21 +30,41 @@ die() { printf 'night1: %s\n' "$*" >&2; exit 1; }
 
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/robohack-t3"
 
-# --- pick a python for new venvs: newest around, but >=3.9 (mujoco 3.3.7 floor).
-# Ubuntu 20.04 ships 3.8; numpy>=1.26 and mujoco wheels need 3.9+.
+# --- pick a python for new venvs: newest in the 3.9..3.12 window.
+# Floor: mujoco 3.3.7 wheels start at cp39. Ceiling: torch cu124 wheels
+# stop at cp313 and numpy 2.1.3 at cp313; conda-forge base may be 3.14.
 pick_python() {
     local best='' best_ver='' cand ver
-    for cand in python3.13 python3.12 python3.11 python3.10 python3.9 python3; do
+    for cand in python3.12 python3.11 python3.10 python3.9 python3; do
         command -v "$cand" >/dev/null 2>&1 || continue
         ver=$("$cand" -c 'import sys; print("%d%02d" % sys.version_info[:2])' 2>/dev/null) || continue
-        [[ "$ver" -ge 309 ]] || continue
+        [[ "$ver" -ge 309 && "$ver" -le 312 ]] || continue
         if [[ -z "$best_ver" || "$ver" -gt "$best_ver" ]]; then best="$cand"; best_ver="$ver"; fi
     done
     printf '%s' "$best"
 }
 
 venv_python=$(pick_python)
-[[ -n "$venv_python" ]] || die 'no python >= 3.9 found; in WSL run: sudo apt update && sudo apt install -y python3.11 python3.11-venv, then rerun'
+if [[ -z "$venv_python" ]]; then
+    # No system python >= 3.9 (e.g. Ubuntu 20.04 focal, deadsnakes dropped it).
+    # Bootstrap a private one via Miniforge into the cache; no sudo needed.
+    mf_root="$cache_root/miniforge3"
+    if [[ ! -x "$mf_root/bin/python" ]]; then
+        printf 'night1: no python >= 3.9; bootstrapping Miniforge into %s\n' "$mf_root"
+        mf_installer="$cache_root/miniforge-installer.sh"
+        mkdir -p "$cache_root"
+        curl -fsSL 'https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh' -o "$mf_installer" \
+            || die 'Miniforge download failed; check network'
+        bash "$mf_installer" -b -p "$mf_root" || die 'Miniforge install failed'
+        rm -f -- "$mf_installer"
+    fi
+    if ! "$mf_root/bin/python" -c 'import sys; assert (3,9) <= sys.version_info[:2] <= (3,12)' 2>/dev/null; then
+        "$mf_root/bin/conda" install -y -q 'python=3.11' || die 'conda python=3.11 install failed'
+    fi
+    export PATH="$mf_root/bin:$PATH"
+    venv_python=$(pick_python)
+fi
+[[ -n "$venv_python" ]] || die 'no python >= 3.9 available and Miniforge bootstrap failed; install python3.11 manually'
 printf 'night1: venv base python: %s (%s)\n' "$venv_python" "$("$venv_python" --version 2>&1)"
 
 # --- ensure a venv has the given importable modules; create venv + pip install if needed.
@@ -55,8 +75,8 @@ ensure_env() {
     if [[ -x "$py" ]]; then
         local ver
         ver=$("$py" -c 'import sys; print("%d%02d" % sys.version_info[:2])' 2>/dev/null || echo 0)
-        if [[ "$ver" -lt 309 ]]; then
-            printf 'night1: venv %s has python < 3.9, recreating\n' "$venv"
+        if [[ "$ver" -lt 309 || "$ver" -gt 312 ]]; then
+            printf 'night1: venv %s python outside 3.9..3.12, recreating\n' "$venv"
             rm -rf -- "$venv"
             py="$venv/bin/python"
         fi
