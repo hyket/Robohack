@@ -73,3 +73,19 @@ docker pull --platform linux/amd64 "$SIM_IMAGE"
 Для очного этапа до зачёта фиксируем код и образы модулей в локальном Registry. После зачёта сдаём запись принятой навигационной попытки в локальный Nextcloud. [Состав сдачи очного этапа](Docs/ONSITE.md#сдача-решения)
 
 Порядок отправки коммита и проверенного образа заочного этапа находится в [инструкции T1](T1/README.md#публикация).
+
+### Боковые камеры и ArUco на физическом Go1
+
+В камерном образе на штатном модуле из каталога `onsite` выполните
+`colcon build --packages-select go1_snapshot` и `source install/setup.bash`.
+Запуск для левой камеры:
+
+```bash
+ros2 run go1_snapshot snapshot --ros-args -r __ns:=/camera/left -p device:=0 -p frame_id:=left_side_camera
+```
+
+Для правой стороны задайте `/camera/right` и `right_side_camera`. Номер устройства
+уточняется на стенде. Узел публикует один JPEG в топик `image_raw/compressed`
+своего пространства имён. На головном модуле запустите
+[go1_aruco](onsite/src/go1_aruco/README.md) с параметром `snapshot_mode:=true`
+для чтения сохранённого кадра. Результаты: `/aruco/detections` и `/aruco/unique_ids`.
