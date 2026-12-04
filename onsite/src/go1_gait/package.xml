@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>go1_gait</name>
+  <version>0.1.0</version>
+  <description>Offline replay of the B.R.U.T. Go1 gait policy.</description>
+  <maintainer email="hyket@users.noreply.github.com">Robohack team</maintainer>
+  <license>LicenseRef-Unspecified</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

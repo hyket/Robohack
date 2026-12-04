@@ -78,3 +78,22 @@
 - **Конфигурация запуска (чемпион).** `T3_HEADING_GAIN=2.4`, `T3_FORWARD_BOOST_MPS=0.10`, `T3_START_RAMP_S=0.65`, `T3_LATERAL_BIAS_MPS=0`. Образ `t3:latest` пинит эти значения через ENV; дефолты в коде контроллера остаются `v0`-шными (0,24/0,65/0,06).
 - **Оценка.** В отдельном `holdout-confirm` B.R.U.T. завершил 21 прогон без падений и отклонений Safety Block. MeanRMSE 0,0307 м/с, время 3 м на 0,6 м/с составило 5,14–5,24 с, профильный снос около 0,10 м. Худший снос по фиксированным командам составил 0,453 м, наименьший среди трёх проверенных политик. При 0,6 м/с на `confirm-low-friction` снос вырос с 10,02 до 15,18 мм относительно `v0`. На `confirm-short-stand` он снизился с 29,15 до 9,76 мм, на `confirm-high-friction` с 23,51 до 8,59 мм. При торможении с 0,6 до 0,2 м/с RMSE фазы выросла на 0,0055–0,0078 м/с. Статус — рабочая модель финального образа. В контрольной прямой при 0,6 м/с сток прошёл 3 м за 6,48 с, `v0` за 5,39 с, `v6-ridge-1` за 5,18 с, B.R.U.T. за 5,08 с. [Журнал](EXPERIMENT_LOG.md#16-финальный-confirm-и-выбор-чемпиона--1-декабря) · [Сводка](training/results/t3-night1-20261201T002630Z/holdout-confirm/summary.json) · [Сборка образа](build_final.sh)
 - **Публичная проверка после ревью.** При 0,6 м/с на промежуточном образе с правками получен тайм-аут после 90,006 с зачётного времени и 1,121 м вдоль курса. Контрольный образ с кодом T2 и T3 из `origin/main 92e28e2` упал по тангажу после 2,468 с и 0,563 м. Оба результата относятся к одиночным эпизодам. В серии из образа коммита `2b2101f` при 0,6 м/с прошли 5 из 10 эпизодов. Эпизоды 01, 07–10 преодолели 3 м за 8,52–10,43 с. Эпизод 02 завершился падением по тангажу. Эпизоды 03–06 завершились тайм-аутом, пройдя 2,00–2,30 м. [Локальные трассы и идентификаторы образов](../output/t3-training/review-92e28e2/README.md)
+
+## PPO с нуля для очного этапа · v7
+
+Основной прогон с seed 42 на RTX 4090 выполнил 1 500 обновлений PPO на 4 096 средах. Актор, критик и модуль адаптации получили случайные начальные параметры (`init_weights=None`). [Конфигурация](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/training-config.json) · [SHA-256 чекпойнтов](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/checkpoints.sha256) · [Сводка MuJoCo](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/evaluations/combined/report.md)
+
+[`v7-onsite-smoke-10`](../output/t3-training/onsite-scratch/smoke/run-20261204T180743Z-Bc8zdI/walk_these_ways.npz) экспортирован из `ac_weights_000010.pt` прогона `run-20261204T180743Z-Bc8zdI` со случайным стартом. Статус — проверка стека и экспорта. [Хеши](../output/t3-training/onsite-scratch/smoke/run-20261204T180743Z-Bc8zdI/trained-checkpoints.sha256)
+
+| Политика | Чекпойнт | Статус MuJoCo |
+| --- | --- | --- |
+| [`v7-onsite-scratch-100`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-100.npz) | `ac_weights_000100.pt` | Скрининг 0/5 |
+| [`v7-onsite-scratch-200`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-200.npz) | `ac_weights_000200.pt` | Скрининг 0/5 |
+| [`v7-onsite-scratch-300`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-300.npz) | `ac_weights_000300.pt` | Скрининг 1/5 |
+| [`v7-onsite-scratch-500`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-500.npz) | `ac_weights_000500.pt` | Скрининг 0/5 |
+| [`v7-onsite-scratch-600`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-600.npz) | `ac_weights_000600.pt` | Полная серия 35/220, падений 0 |
+| [`v7-onsite-scratch-900`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-900.npz) | `ac_weights_000900.pt` | Скрининг 0/5 |
+| [`v7-onsite-scratch-1200`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-1200.npz) | `ac_weights_001200.pt` | Полная серия 5/220, падений 4 |
+| [`v7-onsite-scratch-1500`](../output/t3-training/onsite-scratch/full/run-20261204T180837Z-NYE1nP/screens/v7-onsite-scratch-1500.npz) | `ac_weights_001500.pt` | Полная серия 29/220, падений 0 |
+
+Ни один из трёх чекпойнтов полной серии не прошёл критерии разворота и дуги. Чемпион и резерв для очного этапа не выбраны.

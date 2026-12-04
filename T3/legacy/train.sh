@@ -4,11 +4,11 @@ set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 revision=0e7236bdc81ce855cbe3d70345a7899452bdeb1c
 source_url=https://github.com/Improbable-AI/walk-these-ways.git
-baseline_hash=d1542b0b8c7b767753a286f1cbabe5b4dc86e67611fb95844e870b3c61f8869e
 patch="$repo/T3/legacy/training/walk-these-ways.patch"
 constraints="$repo/T3/legacy/training/constraints.txt"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/robohack-t3"
-output="$repo/output/t3-training"
+output=
+launcher_args=("$@")
 isaac_input=
 checkpoint=
 iterations=2
@@ -27,6 +27,7 @@ course_tracking_sigma=0.25
 straightness_pre_clip=0
 only_positive_rewards=0
 adaptation_lr=1e-4
+disable_jit_fusion=0
 entropy_coef=0.01
 command_curriculum_iters=0
 command_curriculum_min=0.4
@@ -84,6 +85,9 @@ Usage: bash T3/legacy/train.sh [options]
                       D1: clip the total reward at zero (upstream base) instead of
                       the Ji22 exp-compression; penalties then act at nominal weight
   --adaptation-lr LR  adaptation-module supervised LR (default 1e-4; 0 freezes it)
+  --disable-jit-fusion
+                      disable TorchScript GPU fusion if CUDA 11.3 NVRTC rejects
+                      the GPU architecture (for --checkpoint none)
   --entropy-coef C    PPO entropy bonus coefficient (default 0.01; lower for fine-tune)
   --command-curriculum-iters N
                       D5: sample commands from [MIN, MAX] for the first N
@@ -93,7 +97,7 @@ Usage: bash T3/legacy/train.sh [options]
   --save-interval N   save a numbered checkpoint every N iterations (default 100;
                       with --eval-every, checkpoints are also saved every eval)
   --forward-speed-range MIN MAX
-                      forward commands in m/s (default 0.1 0.6)
+                      forward commands in m/s (default 0.1 0.6; fixed for scratch)
   --eval-every N      run isolated Isaac evaluation every N iterations (default 0, disabled)
   --early-stopping-rounds N
                       stop after N evaluations without improvement (default 0, disabled)
@@ -102,8 +106,11 @@ Usage: bash T3/legacy/train.sh [options]
   --wandb             also record an offline Weights & Biases run
   --wandb-online      sync to WANDB_ENTITY/WANDB_PROJECT, optionally set WANDB_RUN_GROUP
   --checkpoint PATH   initial ac_weights checkpoint (default original Walk These Ways)
+  --checkpoint none   train the onsite policy from random weights; no legacy
+                      validation or reference KL, checkpoints every 100 iterations
   --cache PATH        dependency cache (default ~/.cache/robohack-t3)
-  --output PATH       experiment directory parent (default output/t3-training)
+  --output PATH       experiment parent (default output/t3-training or, with
+                      --checkpoint none, output/t3-training/onsite-scratch)
   --prepare-only      install and verify dependencies without running PPO
   --verbose           stream the full training log instead of one progress line
 EOF
@@ -153,6 +160,7 @@ while (($#)); do
             ;;
         --straightness-pre-clip) straightness_pre_clip=1; shift ;;
         --only-positive-rewards) only_positive_rewards=1; shift ;;
+        --disable-jit-fusion) disable_jit_fusion=1; shift ;;
         --prepare-only) prepare_only=true; shift ;;
         --wandb)
             [[ "$wandb_mode" != online ]] || die '--wandb and --wandb-online are mutually exclusive'
@@ -181,6 +189,22 @@ done
     die '--course-reward-mode must be post_clip, pre_clip, bonus or off'
 [[ "$eval_envs" =~ ^[1-9][0-9]*$ ]] || die '--eval-envs must be a positive integer'
 [[ "$eval_timeout" =~ ^[1-9][0-9]*$ ]] || die '--eval-timeout must be a positive integer'
+
+if [[ "$checkpoint" == none ]]; then
+    training_profile=onsite-scratch
+    output=${output:-"$repo/output/t3-training/onsite-scratch"}
+    unset WTW_INIT_WEIGHTS
+    export WTW_TRAIN_PROFILE="$training_profile"
+    [[ "$eval_every" == 0 && "$early_stopping_rounds" == 0 ]] || \
+        die '--checkpoint none requires --eval-every 0 and --early-stopping-rounds 0'
+    [[ "$save_interval" == 100 ]] || die '--checkpoint none requires --save-interval 100'
+    [[ "$command_curriculum_iters" == 0 ]] || die '--checkpoint none requires --command-curriculum-iters 0'
+else
+    [[ "$disable_jit_fusion" == 0 ]] || die '--disable-jit-fusion requires --checkpoint none'
+    training_profile=legacy
+    output=${output:-"$repo/output/t3-training"}
+    unset WTW_TRAIN_PROFILE
+fi
 [[ "$early_stopping_rounds" == 0 || "$eval_every" != 0 ]] || die '--early-stopping-rounds requires a positive --eval-every'
 
 wandb_entity=
@@ -203,7 +227,7 @@ fi
 
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die 'run on x86-64 Linux (Ubuntu 20.04 or WSL 2)'
 command -v python3.8 >/dev/null || die 'install python3.8 and python3.8-venv first (see T3/legacy/TRAINING.md)'
-[[ -z "$checkpoint" || -s "$checkpoint" ]] || die "checkpoint not found: $checkpoint"
+[[ "$training_profile" == onsite-scratch || -z "$checkpoint" || -s "$checkpoint" ]] || die "checkpoint not found: $checkpoint"
 python3.8 -c 'import math, sys; lr = float(sys.argv[1]); sys.exit(not (math.isfinite(lr) and lr > 0))' \
     "$learning_rate" 2>/dev/null || die 'learning rate must be a positive finite number'
 python3.8 -c 'import math, sys; kl = float(sys.argv[1]); sys.exit(not (math.isfinite(kl) and kl >= 0))' \
@@ -229,6 +253,20 @@ python3.8 -c 'import sys; v, lo, hi = map(float, sys.argv[1:]); sys.exit(not (lo
     die '--command-curriculum-min must lie inside the forward speed range'
 python3.8 -c 'import sys; lo, hi = map(float, sys.argv[1:]); sys.exit(not (0.1 <= lo <= hi <= 0.6))' \
     "$forward_speed_min" "$forward_speed_max" 2>/dev/null || die 'forward speed range must satisfy 0.1 <= MIN <= MAX <= 0.6 m/s'
+if [[ "$training_profile" == onsite-scratch ]]; then
+    python3.8 -c 'import sys; sys.exit(tuple(map(float, sys.argv[1:])) != (0.1, 0.6))' \
+        "$forward_speed_min" "$forward_speed_max" || \
+        die '--checkpoint none requires --forward-speed-range 0.1 0.6'
+    python3.8 -c 'import sys; sys.exit(any(map(float, sys.argv[1:])))' \
+        "$reference_kl_weight" "$reference_kl_max" || \
+        die '--checkpoint none requires --reference-kl-weight 0 and --reference-kl-max 0'
+    python3.8 -c 'import sys; sys.exit(any(map(float, sys.argv[1:])))' \
+        "$straightness_weight" "$course_tracking_weight" || \
+        die '--checkpoint none requires --straightness-weight 0 and --course-tracking-weight 0'
+    python3.8 -c 'import sys; sys.exit(not all(map(float, sys.argv[1:])))' \
+        "$adaptation_lr" "$body_tracking_weight" || \
+        die '--checkpoint none requires positive --adaptation-lr and --body-tracking-weight'
+fi
 
 mkdir -p -- "$cache"
 cache=$(cd -- "$cache" && pwd)
@@ -259,20 +297,41 @@ fi
 [[ -f "$isaac/$isaac_binding" ]] || die "Python 3.8 binding not found in $isaac"
 printf '%s\n' "$isaac" > "$cache/isaac-path"
 
-source_repository="$cache/walk-these-ways"
-if [[ ! -d "$source_repository" ]]; then
-    scratch=$(mktemp -d "$cache/source.XXXXXX")
-    git -C "$scratch" init -q
-    git -C "$scratch" fetch -q --depth 1 "$source_url" "$revision"
-    git -C "$scratch" checkout -q --detach FETCH_HEAD
-    mv -T -- "$scratch" "$source_repository"
-    scratch=
-fi
-[[ "$(git -C "$source_repository" rev-parse HEAD)" == "$revision" ]] || die 'unexpected source revision; use a fresh --cache directory'
 patch_checksum=$(sha256sum < "$patch")
-upstream="$cache/source-${patch_checksum:0:16}"
-if [[ ! -d "$upstream" ]]; then
-    git -C "$source_repository" worktree add --quiet --detach "$upstream" "$revision"
+if [[ "$training_profile" == onsite-scratch ]]; then
+    upstream="$cache/onsite-scratch-source-${patch_checksum:0:16}"
+    if [[ ! -d "$upstream" ]]; then
+        # Fetch source and simulator assets without materializing the bundled weights.
+        scratch=$(mktemp -d "$cache/source.XXXXXX")
+        git -C "$scratch" init -q
+        git -C "$scratch" remote add origin "$source_url"
+        git -C "$scratch" config remote.origin.promisor true
+        git -C "$scratch" config remote.origin.partialCloneFilter blob:none
+        git -C "$scratch" -c protocol.version=2 fetch -q --depth 1 --filter=blob:none origin "$revision"
+        git -C "$scratch" sparse-checkout init --cone
+        git -C "$scratch" sparse-checkout set go1_gym go1_gym_learn resources scripts
+        git -C "$scratch" checkout -q --detach FETCH_HEAD
+        mv -T -- "$scratch" "$upstream"
+        scratch=
+    fi
+    [[ ! -e "$upstream/runs" && ! -L "$upstream/runs" ]] || \
+        die 'scratch source checkout contains upstream runs; use a fresh --cache directory'
+else
+    source_repository="$cache/walk-these-ways"
+    if [[ ! -d "$source_repository" ]]; then
+        scratch=$(mktemp -d "$cache/source.XXXXXX")
+        git -C "$scratch" init -q
+        git -C "$scratch" fetch -q --depth 1 "$source_url" "$revision"
+        git -C "$scratch" checkout -q --detach FETCH_HEAD
+        mv -T -- "$scratch" "$source_repository"
+        scratch=
+    fi
+    [[ "$(git -C "$source_repository" rev-parse HEAD)" == "$revision" ]] || \
+        die 'unexpected source revision; use a fresh --cache directory'
+    upstream="$cache/source-${patch_checksum:0:16}"
+    if [[ ! -d "$upstream" ]]; then
+        git -C "$source_repository" worktree add --quiet --detach "$upstream" "$revision"
+    fi
 fi
 [[ "$(git -C "$upstream" rev-parse HEAD)" == "$revision" ]] || die 'unexpected source revision; use a fresh --cache directory'
 if git -C "$upstream" apply --index --check "$patch" 2>/dev/null; then
@@ -281,12 +340,15 @@ elif ! git -C "$upstream" apply --index --reverse --check "$patch" 2>/dev/null; 
     die 'training patch conflicts with the cached checkout; use a fresh --cache directory'
 fi
 
-if [[ -z "$checkpoint" ]]; then
-    checkpoint="$upstream/runs/gait-conditioned-agility/pretrain-v0/train/025417.456545/checkpoints/ac_weights_last.pt"
-    checksum=$(sha256sum < "$checkpoint")
-    [[ "${checksum%% *}" == "$baseline_hash" ]] || die 'the bundled upstream checkpoint failed SHA-256 verification'
+if [[ "$training_profile" == legacy ]]; then
+    if [[ -z "$checkpoint" ]]; then
+        checkpoint="$upstream/runs/gait-conditioned-agility/pretrain-v0/train/025417.456545/checkpoints/ac_weights_last.pt"
+        checksum=$(sha256sum < "$checkpoint")
+        [[ "${checksum%% *}" == d1542b0b8c7b767753a286f1cbabe5b4dc86e67611fb95844e870b3c61f8869e ]] || \
+            die 'the bundled upstream checkpoint failed SHA-256 verification'
+    fi
+    checkpoint=$(realpath -- "$checkpoint")
 fi
-checkpoint=$(realpath -- "$checkpoint")
 
 python="$cache/venv/bin/python"
 if [[ ! -x "$python" ]]; then
@@ -319,7 +381,14 @@ fi
 if [[ -d /usr/lib/wsl/lib ]]; then
     export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
-"$python" - <<'PY'
+if [[ "$training_profile" == onsite-scratch ]]; then
+    python_libdir=$("$python" -c 'from sysconfig import get_config_var; print(get_config_var("LIBDIR") or "")')
+    if [[ -n "$python_libdir" && -r "$python_libdir/libpython3.8.so.1.0" ]]; then
+        export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$python_libdir"
+    fi
+fi
+check_gpu() {
+    "$python" - <<'PY'
 import isaacgym
 import torch
 from ml_logger import logger
@@ -328,10 +397,15 @@ if not torch.cuda.is_available():
     raise SystemExit("PyTorch cannot see an NVIDIA GPU. Check the driver and nvidia-smi.")
 print(f"PyTorch {torch.__version__}, CUDA {torch.version.cuda}, GPU {torch.cuda.get_device_name(0)}")
 PY
+}
 
 if "$prepare_only"; then
+    check_gpu
     printf 'Training dependencies ready in %s\n' "$cache"
     exit 0
+fi
+if [[ "$training_profile" == legacy ]]; then
+    check_gpu
 fi
 
 mkdir -p -- "$output"
@@ -339,6 +413,15 @@ output=$(cd -- "$output" && pwd)
 run_dir=$(mktemp -d "$output/run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
 printf 'Experiment directory: %s\n' "$run_dir"
 {
+    if [[ "$training_profile" == onsite-scratch ]]; then
+        printf 'training_profile=%s\ninitialization=random\ninit_weights=None\n' "$training_profile"
+        printf 'robohack_revision=%s\n' "$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null || printf unavailable)"
+        printf 'source_patch_sha256=%s\ncache=%s\nisaac_gym=%s\n' "${patch_checksum%% *}" "$cache" "$isaac"
+        isaac_binding_checksum=$(sha256sum < "$isaac/$isaac_binding")
+        printf 'isaac_binding_sha256=%s\npython_executable=%s\npython_version=%s\n' \
+            "${isaac_binding_checksum%% *}" "$(command -v python3.8)" "$("$python" --version)"
+        printf 'disable_jit_fusion=%s\n' "$disable_jit_fusion"
+    fi
     printf 'upstream=%s\nrevision=%s\niterations=%s\nenvs=%s\nseed=%s\nlearning_rate=%s\n' \
         "$source_url" "$revision" "$iterations" "$envs" "$seed" "$learning_rate"
     printf 'wandb_offline=%s\nwandb_mode=%s\nwandb_entity=%s\nwandb_project=%s\nwandb_run_group=%s\n' \
@@ -355,11 +438,33 @@ printf 'Experiment directory: %s\n' "$run_dir"
     printf 'target_kl=%s\neval_every=%s\nearly_stopping_rounds=%s\neval_envs=%s\neval_timeout_seconds=%s\n' \
         "$target_kl" "$eval_every" "$early_stopping_rounds" "$eval_envs" "$eval_timeout"
 } > "$run_dir/experiment.txt"
-sha256sum "$checkpoint" > "$run_dir/initial-checkpoint.sha256"
+if [[ "$training_profile" == legacy ]]; then
+    sha256sum "$checkpoint" > "$run_dir/initial-checkpoint.sha256"
+    export WTW_INIT_WEIGHTS="$checkpoint"
+fi
 git -C "$upstream" diff --binary HEAD > "$run_dir/training.patch"
 "$python" -m pip freeze > "$run_dir/dependencies.txt"
+if [[ "$training_profile" == onsite-scratch ]]; then
+    {
+        printf '#!/usr/bin/env bash\ncd -- %q || exit\nexec bash %q' "$PWD" "$repo/T3/legacy/train.sh"
+        printf ' %q' "${launcher_args[@]}"
+        printf '\n'
+    } > "$run_dir/launcher-command.sh"
+    cp -- "$repo/T3/legacy/train.sh" "$run_dir/train.sh"
+    cp -- "$constraints" "$run_dir/constraints.txt"
+    (
+        cd -- "$run_dir"
+        sha256sum launcher-command.sh experiment.txt train.sh training.patch constraints.txt dependencies.txt > provenance.sha256
+    )
+    {
+        if command -v nvidia-smi >/dev/null; then
+            nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv || true
+        fi
+        check_gpu
+    } 2>&1 | tee "$run_dir/hardware.txt"
+fi
 
-export WTW_INIT_WEIGHTS="$checkpoint" WTW_RUN_DIR="$run_dir"
+export WTW_RUN_DIR="$run_dir"
 export WTW_ITERATIONS="$iterations" WTW_NUM_ENVS="$envs" WTW_SEED="$seed"
 export WTW_LEARNING_RATE="$learning_rate" WTW_TARGET_KL="$target_kl"
 export WTW_WANDB="$wandb_enabled" WTW_WANDB_MODE="$wandb_mode"
@@ -372,6 +477,7 @@ export WTW_COURSE_TRACKING_WEIGHT="$course_tracking_weight" WTW_BODY_TRACKING_WE
 export WTW_COURSE_REWARD_MODE="$course_reward_mode" WTW_COURSE_TRACKING_SIGMA="$course_tracking_sigma"
 export WTW_STRAIGHTNESS_PRE_CLIP="$straightness_pre_clip" WTW_ONLY_POSITIVE_REWARDS="$only_positive_rewards"
 export WTW_ADAPTATION_LR="$adaptation_lr"
+export WTW_DISABLE_JIT_FUSION="$disable_jit_fusion"
 export WTW_ENTROPY_COEF="$entropy_coef"
 export WTW_COMMAND_CURRICULUM_ITERS="$command_curriculum_iters" WTW_COMMAND_CURRICULUM_MIN="$command_curriculum_min"
 export WTW_SAVE_INTERVAL="$save_interval"
@@ -383,7 +489,7 @@ run_trainer() {
 
 show_progress() {
     # Match the per-iteration summary from report_iteration in the training patch.
-    local pattern='^PPO ([0-9]+)/([0-9]+) \| ([0-9.]+)s/iter \| [0-9]+ env steps/s \| reward ([^ ]+) \| forward RMSE ([^ ]+) m/s( \| course RMSE [^ ]+ m/s)?$'
+    local pattern='^PPO ([0-9]+)/([0-9]+) \| ([0-9.]+)s/iter \| [0-9]+ env steps/s \| reward ([^ ]+) \| forward RMSE ([^ ]+) m/s( \| course RMSE [^ ]+ m/s)?( \| yaw RMSE [^ ]+ rad/s)?$'
     local line status='' width filled
     width=$(stty size <&2 2>/dev/null) || width=80
     width=${width##* }
@@ -398,7 +504,8 @@ show_progress() {
                 "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}"
             # Leave the last terminal column free to avoid wrapping the progress line.
             printf '\r\033[K%.*s' "$((width - 1))" "$status" >&2
-        elif [[ "$line" == 'T3 W&B: '* || "$line" == 'Isaac validation '* || "$line" == 'Reference KL gate '* ]]; then
+        elif [[ "$line" == 'T3 W&B: '* || "$line" == 'Isaac validation '* || "$line" == 'Reference KL gate '* ||
+            "$line" == 'T3 PPO from scratch '* ]]; then
             printf '\r\033[K%s\n' "$line" >&2
             if [[ -n "$status" ]]; then
                 printf '%.*s' "$((width - 1))" "$status" >&2
@@ -421,6 +528,20 @@ if ! "$verbose" && [[ -t 2 && "${TERM:-dumb}" != dumb ]]; then
     fi
 else
     run_trainer
+fi
+
+if [[ "$training_profile" == onsite-scratch ]]; then
+    (
+        cd -- "$run_dir"
+        sha256sum --check --quiet --strict checkpoints.sha256
+        {
+            for ((iteration=0; iteration<iterations; iteration+=save_interval)); do
+                printf 'checkpoints/ac_weights_%06d.pt\n' "$iteration"
+            done
+            printf 'checkpoints/ac_weights_%06d.pt\n' "$iterations"
+        } | diff -u - <(awk '{print $2}' checkpoints.sha256) || \
+            die "incomplete numbered checkpoint manifest: $run_dir/checkpoints.sha256"
+    )
 fi
 
 if [[ -s "$run_dir/kl-stop.json" && ! -s "$run_dir/checkpoints/ac_weights_last.pt" ]]; then
