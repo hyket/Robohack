@@ -1,5 +1,0 @@
-<library path="robohack_t5_path_alignment">
-  <class name="robohack_t5/PathAlignment" type="robohack_t5::PathAlignment" base_class_type="nav2_core::Behavior">
-    <description>Makes room for a collision-checked turn toward the path.</description>
-  </class>
-</library>

@@ -1,6 +1,0 @@
-data=0
-train=0
-rank=0
-finalists=0
-validated-fixed=0
-validated-profile=0
