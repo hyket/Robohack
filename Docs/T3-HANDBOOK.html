@@ -4,19 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="Практический справочник Robohack по T3. Архитектура Unitree Go1, PPO, обучение в Isaac Gym и проверка в MuJoCo.">
+  <meta name="description" content="Учебник Robohack по T3. ROS 2 на примере Go1, разбор кода T2 и T3, дистилляция B.R.U.T. и проверка в MuJoCo.">
   <title>T3. Как Go1 учится ходить · Robohack</title>
   <style>
     :root {
-      --page: #fbfbfc;
+      --page: #f7f8f6;
       --white: #fff;
-      --ink: #20242c;
+      --ink: #172631;
       --subtle: #555e6d;
       --blue: #245b86;
       --blue-deep: #194c76;
       --tint: #eaf2f9;
       --line: #d9dfe6;
       --soft: #f0f2f5;
+      --deep: #102530;
+      --accent: #d7ed9f;
       --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       color: var(--ink);
@@ -43,27 +45,32 @@
     }
     .wordmark { font-weight: 750; letter-spacing: -.025em; }
     .masthead a { color: var(--subtle); }
-    .hero {
-      padding-block: clamp(3rem, 8vw, 6.6rem) clamp(2.8rem, 6vw, 5.2rem);
-      background: linear-gradient(180deg, #f0f5fa 0%, var(--page) 96%);
-      border-bottom: 1px solid var(--line);
-    }
+    .hero { padding-block: clamp(2.4rem, 6vw, 5.8rem); background: var(--deep); color: var(--white); }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(1.7rem, 4vw, 4rem); }
     .kicker {
-      margin: 0 0 .8rem; color: var(--blue-deep); font-size: .77rem;
+      margin: 0 0 .95rem; color: var(--blue-deep); font-size: .77rem;
       font-weight: 740; letter-spacing: .12em; text-transform: uppercase;
     }
     h1, h2, h3, h4 { line-height: 1.12; margin: 0; text-wrap: balance; }
-    h1 { font-size: clamp(2.75rem, 7.5vw, 6.25rem); letter-spacing: -.062em; max-width: 14ch; font-weight: 750; }
+    h1 { font: 400 clamp(2.85rem, 6vw, 5.7rem)/.98 Georgia, serif; letter-spacing: -.055em; max-width: 14ch; }
     .hero .intro {
-      max-width: 45rem; font-size: clamp(1.06rem, 2.4vw, 1.42rem);
-      line-height: 1.48; color: var(--subtle); margin: 1.35rem 0 1.65rem;
+      max-width: 38ch; font-size: clamp(1.04rem, 1.7vw, 1.22rem);
+      line-height: 1.52; color: #d6e0e5; margin: 1.35rem 0 1.65rem;
     }
     .hero-links { display: flex; gap: .65rem 1.25rem; flex-wrap: wrap; align-items: center; }
+    .hero .kicker { color: var(--accent); }
+    .hero-links a { color: #e2edf5; }
+    .hero-links a:focus-visible { outline-color: var(--accent); }
     .primary {
       display: inline-block; padding: .52rem 1rem; border-radius: 999px;
-      background: var(--blue-deep); color: var(--white); text-decoration: none; font-weight: 630;
+      background: var(--accent); color: var(--deep); text-decoration: none; font-weight: 680;
     }
-    .primary:hover { background: #153d5c; }
+    .hero-links .primary { color: var(--deep); }
+    .primary:hover { background: #e6f5bf; }
+    .hero-video { min-width: 0; margin: 0; padding: .48rem; background: #1b3644; border: 1px solid #456075; border-radius: 1rem; }
+    .hero-video video { display: block; width: 100%; height: auto; border-radius: .62rem; background: #254054; }
+    .hero-video video:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .hero-video figcaption { padding: .58rem .44rem .16rem; color: #d6e0e5; font-size: .83rem; }
     .book { display: grid; grid-template-columns: minmax(10.5rem, 12rem) minmax(0, 1fr); gap: clamp(2rem, 5vw, 5.25rem); }
     .toc {
       position: sticky; top: 1.5rem; align-self: start; margin-block: 3.45rem 1.5rem;
@@ -79,6 +86,13 @@
       color: var(--ink); text-decoration: none; border-radius: .35rem;
     }
     .toc a:hover, .toc a[aria-current="location"] { color: var(--blue-deep); background: var(--tint); }
+    .toc details { margin-top: .55rem; padding-top: .45rem; border-top: 1px solid var(--line); }
+    .toc summary {
+      padding: .38rem .55rem; border-radius: .35rem; color: var(--blue-deep);
+      cursor: pointer; font-size: .87rem; font-weight: 650;
+    }
+    .toc summary:hover, .toc details:not([open]):has(a[aria-current]) summary { background: var(--tint); }
+    .toc summary:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
     main { min-width: 0; padding-block: 3.4rem 4rem; font-size: 1.07rem; }
     main > section + section { margin-top: clamp(3.7rem, 8vw, 6.3rem); padding-top: clamp(2rem, 5vw, 3.4rem); border-top: 1px solid var(--line); }
     h2 { font-size: clamp(2rem, 4.6vw, 3.45rem); letter-spacing: -.043em; }
@@ -105,6 +119,10 @@
       line-height: 1.64; tab-size: 2;
     }
     .terminal pre:focus-visible { outline-offset: -2px; }
+    .source-code { background: var(--deep); color: #f1f7fd; }
+    .source-code figcaption { background: #1b3644; color: #dae7ed; border-color: #456075; }
+    .source-code a { color: #e1efb5; }
+    .source-code pre:focus-visible, .source-code a:focus-visible { outline-color: var(--accent); }
     .copy, .notes-button {
       border-radius: .42rem; border: 1px solid var(--line); background: var(--white);
       padding: .2rem .55rem; color: var(--blue-deep);
@@ -133,6 +151,15 @@
     .steps { padding: 0; margin-block: 1rem; }
     .steps dt { margin-top: 1rem; font-weight: 680; }
     .steps dd { margin: .15rem 0 0; color: var(--subtle); }
+    .disclosure { margin-block: 1.2rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--white); }
+    .disclosure summary { cursor: pointer; color: var(--blue-deep); font-weight: 660; }
+    .disclosure summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+    .frame-inspector { padding: .8rem 1rem .15rem; background: var(--white); border: 1px solid var(--line); border-radius: .65rem; }
+    .frame-inspector table { font-variant-numeric: tabular-nums; }
+    .frame-control { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; }
+    .frame-control[hidden] { display: none; }
+    .frame-control label { font-weight: 650; }
+    .frame-control select { min-height: 2.45rem; max-width: 100%; padding: .3rem .55rem; background: var(--white); border: 1px solid #6b7981; border-radius: .35rem; color: var(--ink); font: inherit; }
     .note-template { padding: .95rem 1rem; background: var(--soft); border-radius: .65rem; }
     .note-template p { font-size: .95rem; }
     .note-template textarea { display: block; width: 100%; min-height: 13rem; resize: vertical; border: 1px solid #748095; border-radius: .4rem; padding: .65rem .76rem; background: var(--white); }
@@ -149,6 +176,9 @@
       .toc a { padding-left: 0; }
       main { padding-top: 2.2rem; }
     }
+    @media screen and (max-width: 47rem) {
+      .hero-grid { grid-template-columns: minmax(0, 1fr); }
+    }
     @media screen and (max-width: 36rem) {
       .diagram .flow { grid-template-columns: minmax(0, 1fr); gap: 1.02rem; }
       .flow li:not(:last-child)::after { content: "↓"; top: 100%; left: 50%; transform: translateX(-50%); }
@@ -162,7 +192,11 @@
       .masthead, .toc, .hero-links, .copy, .skip, .note-template textarea, .note-actions, .note-template label { display: none; }
       .book { display: block; }
       .hero { padding: 0 0 .8rem; background: none; }
+      .hero, .hero .intro, .hero .kicker { color: #000; }
       .hero .intro { margin: .7rem 0; }
+      .hero-grid { display: block; }
+      .hero-video { display: none; }
+      .source-code, .source-code figcaption, .source-code a { background: #fff; color: #000; }
       h1 { font-size: 32pt; max-width: none; }
       h2 { font-size: 23pt; }
       h3 { font-size: 15pt; }
@@ -178,6 +212,113 @@
       footer { display: none; }
       p, li { orphans: 2; widows: 2; }
     }
+    #lab { --lab-ink: #122a3a; --lab-quiet: #bfd0d7; --lab-lime: #d3ef85; --lab-line: #47606d; --lab-padding: clamp(1rem, 3vw, 1.65rem); }
+    #lab .lab-console { margin-top: 1.6rem; padding: var(--lab-padding); color: #f7faf4; background: var(--lab-ink); border: 1px solid #263d4b; border-radius: 1rem; }
+    #lab .lab-console h3, #lab .lab-exercise h3 { margin: 0; color: inherit; }
+    #lab .lab-hint { color: var(--lab-quiet); margin: .55rem 0 1.2rem; font-size: .95rem; }
+    #lab .lab-route-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; }
+    #lab .lab-route-nav a { position: relative; display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: 4.1rem; padding: .5rem .7rem; border: 1px solid var(--lab-line); border-radius: .45rem; color: #f7faf4; text-decoration: none; line-height: 1.35; }
+    #lab .lab-route-nav a + a::before { content: ''; position: absolute; top: 50%; left: -.61rem; width: .55rem; border-top: 1px solid #abc0c8; }
+    #lab .lab-route-nav span { font: 700 1rem/1.3 var(--mono, monospace); }
+    #lab .lab-route-nav small { color: var(--lab-quiet); font-size: .76rem; }
+    #lab .lab-route-nav a:hover { border-color: #dbebc1; }
+    #lab .lab-route-nav [aria-selected="true"] { background: var(--lab-lime); border-color: var(--lab-lime); color: var(--lab-ink); }
+    #lab .lab-route-nav [aria-selected="true"] small { color: #345034; }
+    #lab .lab-console :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    #lab .lab-pane { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); align-content: start; align-items: start; gap: 1.1rem; padding-top: 1.15rem; margin-top: 1.15rem; border-top: 1px solid var(--lab-line); }
+    #lab .lab-controls[hidden], #lab .lab-pane[hidden] { display: none; }
+    #lab .lab-pane h4 { font-size: 1.22rem; margin: .38rem 0 .58rem; color: #fff; }
+    #lab .lab-pane p, #lab .lab-exercise p { font-size: .94rem; line-height: 1.54; }
+    #lab .lab-pane p { margin: 0 0 .55rem; color: #e2e9eb; }
+    #lab .lab-pane .lab-channel { color: var(--lab-lime); font: 650 .77rem/1.5 var(--mono, monospace); }
+    #lab .lab-pane a { color: #d5e4f0; font-size: .84rem; }
+    #lab .lab-pane :not(pre) > code { color: inherit; background: #294453; }
+    #lab .lab-pane figure { min-width: 0; margin: 0; padding: .84rem 1rem; background: #0c202c; border: 1px solid #3a5261; border-radius: .5rem; }
+    #lab .lab-pane figcaption { margin: 0 0 .55rem; color: var(--lab-quiet); font-size: .75rem; }
+    #lab .lab-pane pre { margin: 0; color: #f0f7df; background: transparent; padding: 0; border: 0; font: .78rem/1.64 var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+    #lab .lab-pane pre code { color: inherit; font: inherit; background: transparent; padding: 0; }
+    #lab .lab-work { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin-top: 1rem; }
+    #lab .lab-exercise { display: flex; flex-direction: column; min-width: 0; padding: var(--lab-padding); border-radius: .85rem; border: 1px solid #c9d1c9; background: #f8f9f4; color: #182e37; }
+    #lab .lab-exercise h3 { font-size: clamp(1.25rem, 2.5vw, 1.65rem); }
+    #lab .lab-instrument { margin-top: auto; padding: .88rem; border: 1px solid #cbd4cb; border-radius: .55rem; background: #fff; }
+    #lab .lab-readout { display: flex; align-items: center; justify-content: space-between; gap: .4rem; color: #4f625c; font-size: .84rem; }
+    #lab .lab-readout strong { color: var(--lab-ink); font: 650 1.36rem/1.18 var(--mono, monospace); }
+    #lab .lab-timeline { margin: .85rem 0 .55rem; }
+    #lab .lab-lane { display: grid; grid-template-columns: 5.2rem repeat(7, minmax(0, 1fr)); align-items: center; min-height: 1.5rem; }
+    #lab .lab-lane b, #lab .lab-lane small { font: .7rem/1.3 var(--mono, monospace); color: #455951; }
+    #lab .lab-lane i { display: grid; place-items: center; height: 1.35rem; background: linear-gradient(transparent calc(50% - .5px), #cbd4cc calc(50% - .5px), #cbd4cc calc(50% + .5px), transparent calc(50% + .5px)); }
+    #lab .lab-lane i:is(.lab-baseline,.lab-event)::before { content: ''; width: .48rem; height: .48rem; border: 1px solid #778c83; background: #fff; border-radius: 50%; }
+    #lab .lab-lane i.lab-past::before { background: #355a57; }
+    #lab .lab-lane i.lab-now { border-inline: 1px solid #859b65; background-color: #eef6d9; }
+    #lab .lab-lane i.lab-now::before { border-color: #344d41; }
+    #lab .lab-axis small { text-align: center; font-size: .65rem; }
+    #lab .lab-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    #lab .lab-controls button { border: 1px solid #89998e; border-radius: .37rem; padding: .42rem .76rem; min-height: 44px; background: #fff; color: var(--lab-ink); line-height: 1.3; font-family: inherit; font-size: .83rem; font-weight: 650; }
+    #lab .lab-controls button:first-child { color: #fff; background: var(--lab-ink); border-color: var(--lab-ink); }
+    #lab .lab-controls button:disabled { opacity: .48; cursor: default; }
+    #lab .lab-safety { display: grid; gap: 0; }
+    #lab .lab-safety input[type="range"] { width: 100%; margin: 0; height: 44px; accent-color: #37594f; }
+    #lab .lab-scale { display: flex; justify-content: space-between; gap: .2rem; font: .67rem/1.4 var(--mono, monospace); color: #526457; }
+    #lab .lab-check { display: flex; align-items: center; gap: .45rem; min-height: 44px; margin-top: .35rem; font-size: .83rem; line-height: 1.35; }
+    #lab .lab-check input { width: 1rem; height: 1rem; accent-color: #365646; }
+    #lab .lab-exercise .lab-response { margin: .7rem 0 0; padding-top: .7rem; border-top: 1px solid #d5ddd3; font-size: .85rem; }
+    #lab .lab-response strong { color: #244e40; }
+    #lab .lab-response[data-state="stop"] strong { color: #884122; }
+    #lab .lab-exercise .lab-source { font-size: .77rem; margin: .7rem 0 0; color: #536457; }
+    @media (max-width: 42rem) {
+      #lab .lab-pane { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
+      #lab .lab-route-nav { gap: .24rem; }
+      #lab .lab-route-nav a { padding-inline: .33rem; min-height: 3.5rem; }
+      #lab .lab-route-nav a + a::before { left: -.31rem; width: .24rem; }
+      #lab .lab-route-nav span { font-size: .85rem; }
+      #lab .lab-route-nav small { font-size: .65rem; }
+    }
+    @media print {
+      #lab .lab-console, #lab .lab-pane figure, #lab .lab-exercise, #lab .lab-instrument { background: #fff; color: #000; border-color: #888; }
+      #lab .lab-pane p, #lab .lab-pane h4, #lab .lab-pane pre, #lab .lab-pane figcaption, #lab .lab-pane a, #lab .lab-pane .lab-channel, #lab .lab-hint { color: #222; }
+      #lab .lab-route-nav, #lab .lab-controls { display: none; }
+      #lab .lab-pane[hidden] { display: grid; }
+    }
+    #rl-demo { --rl-ink: #122a3a; --rl-lime: #d3ef85; display: grid; gap: 1rem; margin-block: 1.5rem; }
+    #rl-demo .rl-card { min-width: 0; padding: clamp(1rem, 3vw, 1.65rem); background: #f8f9f4; color: #182e37; border: 1px solid #c9d1c9; border-radius: .85rem; }
+    #rl-demo h3 { margin: 0; color: var(--rl-ink); font-size: clamp(1.3rem, 2.8vw, 1.7rem); }
+    #rl-demo p { font-size: .95rem; line-height: 1.55; }
+    #rl-demo .rl-equation { margin: .85rem 0; padding: .6rem .8rem; font: 600 .85rem/1.6 var(--mono, monospace); background: #e8eee1; color: #243f37; border-radius: .35rem; }
+    #rl-demo .rl-control { margin: 1rem 0; }
+    #rl-demo .rl-control > label { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3em; font-weight: 650; font-size: .92rem; }
+    #rl-demo .rl-control > label strong { color: #274c3c; margin-inline-start: auto; font: 700 1.17rem/1.15 var(--mono, monospace); }
+    #rl-demo small { color: #465e53; font-size: .8rem; line-height: 1.4; }
+    #rl-demo input[type="range"] { display: block; width: 100%; margin: 0; height: 44px; accent-color: #37594f; }
+    #rl-demo input:focus-visible { outline: 2px solid var(--blue-deep); outline-offset: 3px; }
+    #rl-demo .rl-scores { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap: .55rem; }
+    #rl-demo .rl-score { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: .45rem .65rem; background: #fff; padding: .72rem .8rem; border: 1px solid #c2cec4; border-radius: .5rem; }
+    #rl-demo .rl-score[data-best="true"] { border-color: #647d55; background: #f2f7e6; }
+    #rl-demo .rl-score b, #rl-demo .rl-score small { display: block; }
+    #rl-demo .rl-score b { font-size: .95rem; }
+    #rl-demo .rl-score > strong { color: var(--rl-ink); font: 700 1.25rem/1.4 var(--mono, monospace); }
+    #rl-demo .rl-score > div { grid-column: 1/-1; height: .3rem; background: #e2e8de; border-radius: 1rem; overflow: hidden; }
+    #rl-demo .rl-score i { display: block; height: 100%; background: #526e64; }
+    #rl-demo [data-best="true"] i { background: #789a48; }
+    #rl-demo .rl-feedback { color: #274a3e; margin: .85rem 0 0; padding-inline-start: .7rem; border-inline-start: 2px solid #7e9c60; font-size: .9rem; }
+    #rl-demo fieldset { margin: 0 0 .8rem; border: 0; padding: 0; min-width: 0; }
+    #rl-demo legend { padding: 0; font-size: .85rem; font-weight: 650; }
+    #rl-demo .rl-options { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .3rem; }
+    #rl-demo .rl-options label { display: flex; align-items: center; gap: .4rem; min-height: 44px; padding: .35rem .65rem; border: 1px solid #bac9bd; background: #fff; border-radius: .45rem; color: #344c43; font-size: .83rem; cursor: pointer; }
+    #rl-demo .rl-options label:has(input:checked) { background: #eaf3d9; border-color: #698455; }
+    #rl-demo .rl-options input { margin: 0; accent-color: #37594f; }
+    #rl-demo .rl-plot { margin: 1rem 0 .65rem; padding: .65rem .8rem .35rem; background: var(--rl-ink); color: #f5faf1; border-radius: .55rem; }
+    #rl-demo .rl-plot figcaption { display: flex; gap: .25rem 1rem; flex-wrap: wrap; font-size: .76rem; color: #e5eee7; }
+    #rl-demo .rl-key { display: inline-flex; align-items: center; gap: .38rem; }
+    #rl-demo .rl-key::before { content: ''; width: 1rem; border-top: 3px solid var(--rl-lime); }
+    #rl-demo .rl-raw::before { border-color: #bdcdd5; border-top-style: dashed; }
+    #rl-demo canvas { display: block; width: 100%; height: 8rem; }
+    #rl-demo .rl-calcs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; border: 1px solid #ccd5cb; background: #ccd5cb; margin: .65rem 0 0; max-width: none; border-radius: .42rem; overflow: hidden; }
+    #rl-demo .rl-calcs div { background: #fff; padding: .45rem .5rem; }
+    #rl-demo .rl-calcs div:last-child { background: #eaf3d9; }
+    #rl-demo .rl-calcs dt { font: .74rem/1.45 var(--mono, monospace); }
+    #rl-demo .rl-calcs dd { color: var(--rl-ink); margin: .25rem 0 0; font: 700 1.05rem/1.35 var(--mono, monospace); }
+    #rl-demo [hidden] { display: none; }
+    @media print { #rl-demo .rl-control, #rl-demo .rl-plot { display: none; } }
   </style>
 </head>
 <body id="top">
@@ -189,54 +330,191 @@
     </div>
   </header>
   <div class="hero">
-    <div class="wrap">
-      <p class="kicker">Unitree Go1 · практический справочник</p>
-      <h1>Как Go1 учится ходить</h1>
-      <p class="intro">В T3 политика превращает команду скорости в цели для 12 суставов. Разберите этот контур, дообучите политику и проверьте, проходит ли Go1 три метра в MuJoCo.</p>
-        <p class="intro">Ссылки вида <code>../output/t3-training/...</code> ведут на локальные артефакты прогонов: этот каталог игнорируется Git и существует только в рабочей копии или переданных архивах. Опубликованные сводки и отчёты лежат в <a href="../T3/results/"><code>T3/results/</code></a>.</p>
-      <div class="hero-links">
-        <a class="primary" href="#start">К запуску</a>
-        <a href="#architecture">Разобрать архитектуру</a>
+    <div class="wrap hero-grid">
+      <div>
+        <p class="kicker">Robohack · учебник T3</p>
+        <h1>Как Go1 учится ходить</h1>
+        <p class="intro">Проследите, как одна команда ROS 2 превращается в 12 целевых углов, проходит проверку T2 и приводит Go1 в движение.</p>
+        <div class="hero-links">
+          <a class="primary" href="#lab">Открыть практикум</a>
+          <a href="#start">Начать читать</a>
+        </div>
       </div>
+      <figure class="hero-video">
+        <video controls playsinline preload="none" width="640" height="360"
+               poster="assets/t3-go1-mujoco.jpg" aria-labelledby="hero-video-caption">
+          <source src="assets/t3-go1-mujoco.mp4" type="video/mp4">
+          <a href="assets/t3-go1-mujoco.mp4">Открыть ролик о ходьбе Go1</a>
+        </video>
+        <figcaption id="hero-video-caption">Go1 идёт рысью в MuJoCo. Архивная запись Walk These Ways.</figcaption>
+      </figure>
     </div>
   </div>
   <div class="wrap book">
     <nav class="toc" aria-labelledby="toc-title">
       <h2 id="toc-title">Оглавление</h2>
       <ul>
-        <li><a href="#start">Быстрый старт</a></li>
-        <li><a href="#architecture">Архитектура T3</a></li>
-        <li><a href="#tasks">T2, T4 и зачёт</a></li>
-        <li><a href="#rl">Теория RL и PPO</a></li>
-        <li><a href="#formulas">Формулы улучшений</a></li>
-        <li><a href="#learn">Обучение на RTX</a></li>
-        <li><a href="#transfer">Перенос на Mac</a></li>
-        <li><a href="#evaluate">Проверка в MuJoCo</a></li>
-        <li><a href="#results">История и результаты</a></li>
-        <li><a href="#distill">Дистилляция: как мы обошли RL</a></li>
-        <li><a href="#validation-journal">Журнал проверок</a></li>
-        <li><a href="#next">Блоки к сдаче и план v2</a></li>
-        <li><a href="#read">Код и диагностика</a></li>
-        <li><a href="#course">Уроки из Боталки</a></li>
-        <li><a href="#glossary">Словарь RL-терминов</a></li>
-        <li><a href="#notes">Заметки и источники</a></li>
+        <li><a href="#lab">Практикум</a></li>
+        <li><a href="#ros">База ROS 2</a></li>
+        <li><a href="#walkthrough">Одна команда в коде</a></li>
+        <li><a href="#rl">RL и PPO</a></li>
+        <li><a href="#evaluate">Запуск B.R.U.T.</a></li>
       </ul>
+      <details>
+        <summary>Остальные главы</summary>
+        <ul>
+          <li><a href="#start">С чего начать</a></li>
+          <li><a href="#architecture">Архитектура T3</a></li>
+          <li><a href="#tasks">T2, T4 и зачёт</a></li>
+          <li><a href="#read">Код и диагностика</a></li>
+          <li><a href="#distill">Дистилляция B.R.U.T.</a></li>
+          <li><a href="#learn">Обучение модели</a></li>
+          <li><a href="#formulas">Формулы PPO</a></li>
+          <li><a href="#transfer">Перенос PPO-архива</a></li>
+          <li><a href="#results">История и результаты</a></li>
+          <li><a href="#validation-journal">Журнал проверок</a></li>
+          <li><a href="#next">Что проверить дальше</a></li>
+          <li><a href="#course">Уроки из Боталки</a></li>
+          <li><a href="#glossary">Словарь RL-терминов</a></li>
+          <li><a href="#notes">Заметки и источники</a></li>
+        </ul>
+      </details>
     </nav>
     <main id="content" tabindex="-1">
       <section id="start" aria-labelledby="start-title">
-        <h2 id="start-title">Быстрый старт</h2>
-        <p class="lede">Выберите, с какого результата начать. Готовые веса уже в проекте, поэтому первую ходьбу можно увидеть до обучения.</p>
+        <h2 id="start-title">С чего начать</h2>
+        <p class="lede">Для первого знакомства пройдите одну команду от судьи до моторов. Всё для этих трёх шагов уже на странице.</p>
+        <ol>
+          <li><a href="#lab-route">Проследите маршрут команды</a> в практикуме. Выберите Judge, T3 и T2 и посмотрите, какие данные они передают.</li>
+          <li><a href="#walkthrough">Найдите эти шаги в коде</a>. Если узлы и топики пока незнакомы, загляните в <a href="#ros">основы ROS 2</a>.</li>
+          <li><a href="#quick-check">Проверьте себя</a>. Объясните, что произойдёт, если от симулятора перестанут приходить данные суставов.</li>
+        </ol>
+        <p>Если отвечаете за ML, дальше откройте <a href="#rl">практикум по RL</a> и <a href="#cpu-frame">пример инференса</a>. Для T2 начните с <a href="#code-guard">кода фильтра</a> и <a href="#local-checks">быстрых тестов</a>.</p>
+      </section>
+
+      <section id="lab" aria-labelledby="lab-title">
+  <p class="kicker">Интерактивный практикум</p>
+  <h2 id="lab-title">От команды до шага</h2>
+  <p class="lede">Судья просит Go1 идти вперёд. Проследите путь одного сообщения, прокрутите время на несколько тактов и решите, какую цель можно передать приводам.</p>
+
+  <div class="lab-console">
+    <h3 id="lab-route">Маршрут команды</h3>
+    <p class="lab-hint">Выберите узел, чтобы увидеть его часть обмена в ROS 2. Числа в сообщениях учебные.</p>
+    <div class="lab-route-nav" aria-label="Узлы маршрута">
+      <a href="#lab-judge"><span>Judge</span><small>Скорость</small></a>
+      <a href="#lab-t3"><span>T3</span><small>Политика</small></a>
+      <a href="#lab-t2"><span>T2</span><small>Защита</small></a>
+      <a href="#lab-sim"><span>MuJoCo</span><small>Физика</small></a>
+    </div>
+    <div class="lab-route-panes">
+      <div id="lab-judge" class="lab-pane">
+        <div><p class="lab-channel">Judge → T3 · /cmd_vel</p><h4>Задать скорость корпуса</h4>
+        <p>Судья просит идти вперёд со скоростью 0,4 м/с. Боковая скорость и скорость поворота равны нулю. T3 запоминает команду, поэтому судье достаточно отправить её один раз.</p>
+        <a href="#ros">Как читать топики ROS 2</a></div>
+        <figure><figcaption>Twist · выбранные поля</figcaption><pre><code>linear.x   = 0.4  # м/с
+linear.y   = 0.0  # м/с
+angular.z  = 0.0  # рад/с</code></pre></figure>
+      </div>
+      <div id="lab-t3" class="lab-pane">
+        <div><p class="lab-channel">T3 → T2 · /lowcmd_bare</p><h4>Вычислить цели суставов</h4>
+        <p>T3 соединяет желаемую скорость с наблюдением из <code>/lowstate</code>. Политика вычисляет 12 целей. Контроллер ограничивает углы, и узел T3 посылает их на проверку.</p>
+        <a href="../T3/participant.py">Узел T3</a> · <a href="#walkthrough">Разбор кода</a></div>
+        <figure><figcaption>LowCmd · первый привод</figcaption><pre><code>motor_cmd[0]  # FR_hip
+  mode = 0x0A
+  q    = 0.0524  # рад
+  kp   = 40.0
+  kd   = 0.5</code></pre></figure>
+      </div>
+      <div id="lab-t2" class="lab-pane">
+        <div><p class="lab-channel">T2 → MuJoCo · /lowcmd</p><h4>Пропустить проверенную цель</h4>
+        <p>T2 сравнивает цель с последней принятой и проверяет переход на самоколлизии. Пока идёт проверка, на очередном такте выходит сохранённая команда.</p>
+        <a href="../T2/safety_block.py">Фильтр T2</a> · <a href="../T2/collision_guard.py">Проверка геометрии</a></div>
+        <figure><figcaption>FR_hip · пример принятого перехода</figcaption><pre><code>q предыдущее = 0.0000 рад
+q новое      = 0.0524 рад
+изменение    ≈ 3°
+предел шага  = 5°</code></pre></figure>
+      </div>
+      <div id="lab-sim" class="lab-pane">
+        <div><p class="lab-channel">MuJoCo → T3, T2 · обратная связь</p><h4>Измерить результат движения</h4>
+        <p>Симулятор применяет <code>/lowcmd</code> и возвращает T3 измерения моторов и IMU через <code>/lowstate</code>. По <code>/clock</code> оба узла узнают, сколько времени прошло в симуляции.</p>
+        <a href="#architecture">Схема контура</a> · <a href="#tasks">Роли T2 и T3</a></div>
+        <figure><figcaption>Два сообщения · выбранные поля</figcaption><pre><code>/lowstate
+  motor_state[0].q = 0.048
+  motor_state[0].dq = 0.12
+/clock
+  clock.nanosec = 20000000</code></pre></figure>
+      </div>
+    </div>
+  </div>
+
+  <div class="lab-work">
+    <div class="lab-exercise">
+      <h3>Два ритма одних часов</h3>
+      <p>Начнём с работающего контура. В учебной точке 0 мс сеть уже выдала цель, робот получает свежие наблюдения. Прибавьте 10 мс и посмотрите, какой узел сработает.</p>
+      <div class="lab-instrument">
+        <div class="lab-readout"><span>Время по /clock</span><strong id="lab-time">0 мс</strong></div>
+        <div class="lab-timeline" aria-hidden="true">
+          <div class="lab-lane"><b>T3 · 50 Гц</b><i class="lab-baseline"></i><i></i><i class="lab-event"></i><i></i><i class="lab-event"></i><i></i><i class="lab-event"></i></div>
+          <div class="lab-lane"><b>T2 · 100 Гц</b><i class="lab-baseline"></i><i class="lab-event"></i><i class="lab-event"></i><i class="lab-event"></i><i class="lab-event"></i><i class="lab-event"></i><i class="lab-event"></i></div>
+          <div class="lab-lane lab-axis"><b>мс</b><small>0</small><small>10</small><small>20</small><small>30</small><small>40</small><small>50</small><small>60</small></div>
+        </div>
+        <div class="lab-controls" hidden><button type="button" id="lab-tick">+10 мс</button><button type="button" id="lab-rewind">Сначала</button></div>
+        <p class="lab-response" id="lab-clock-result" aria-live="polite">В 10 мс T2 публикует сохранённую команду. В 20 мс наступают следующий расчёт сети и очередной такт T2.</p>
+      </div>
+      <p class="lab-source"><a href="../T3/policy.py">Период сети</a> · <a href="../T3/controller.py">Расписание расчётов</a></p>
+    </div>
+    <div class="lab-exercise">
+      <h3>Что пропустит T2?</h3>
+      <p>Проверьте шаг переднего правого сустава <code>FR_hip</code> от 0°. Учебный вход идёт прямо в фильтр T2. Остальные поля допустимы, переход свободен от самоколлизий.</p>
+      <div class="lab-instrument">
+        <div class="lab-readout"><label for="lab-angle">Новая цель</label><strong id="lab-angle-value">+3°</strong></div>
+        <div class="lab-controls lab-safety" hidden>
+          <input type="range" id="lab-angle" min="-8" max="8" value="3" step="1" aria-describedby="lab-limits">
+          <div class="lab-scale" id="lab-limits"><span>−8°</span><span>предел шага ±5°</span><span>+8°</span></div>
+          <label class="lab-check"><input type="checkbox" id="lab-timeout"> 400 мс без входных команд</label>
+        </div>
+        <p class="lab-response" id="lab-safe-result" role="status"><strong>Цель принята.</strong> Изменение на 3° укладывается в предел 5°. При шаге 6° фильтр сохранил бы предыдущую команду.</p>
+      </div>
+      <p class="lab-source">В связке T3 → T2 адаптер заранее ограничивает шаг до 5° − 0,001 рад. <a href="../T3/controller.py">PolicyCommandStream</a></p>
+    </div>
+  </div>
+      </section>
+
+      <section id="ros">
+        <h2>Основы ROS 2 на примере T3</h2>
+        <p class="lede">В одном процессе Participant работают два узла. <code>t3_policy</code> вычисляет цели суставов, <code>safety_block</code> проверяет их. Симулятор и судья присылают им данные через ROS 2.</p>
         <dl class="steps">
-          <dt><a href="#evaluate">Увидеть Go1 в движении</a></dt>
-          <dd>На Mac в Lima или на Linux с Docker соберите стоковый образ, проверьте <code>ping</code> и запустите один эпизод. Для проверки устойчивости повторите серию из десяти.</dd>
-          <dt><a href="#learn">Начать или найти обучение</a></dt>
-          <dd>На ПК с NVIDIA запустите короткую проверку Isaac Gym и затем A/B. Историю завершённых запусков и выбранные веса смотрите в <a href="#results">результатах</a>.</dd>
-          <dt><a href="#transfer">Проверить готовый эксперимент</a></dt>
-          <dd>Перенесите группу целиком, соберите образ выбранного чекпойнта и прогоните его рядом со стоком в одном MuJoCo.</dd>
-          <dt><a href="#read">Прочитать и запустить код на одном кадре</a></dt>
-          <dd>Воспроизведите CPU-инференс на 12 суставах без ROS 2, затем проверьте очередь T2 и коррекцию по IMU.</dd>
+          <dt>Узел и обработчик</dt>
+          <dd>Узел — часть программы со своей задачей и именем в ROS 2. Обработчик (callback) — функция, которую ROS вызывает при получении сообщения. Например, <code>on_state()</code> сохраняет состояние суставов, а <code>on_clock()</code> проверяет, пора ли публиковать следующую команду.</dd>
+          <dt>Топик, издатель и подписчик</dt>
+          <dd>Топик — именованный канал. Издатель (publisher) отправляет в него сообщения, подписчик (subscriber) получает их. Например, судья отправляет <code>geometry_msgs/msg/Twist</code> в <code>/cmd_vel</code>, а T3 читает из него скорость. Тип сообщения задаёт поля и форматы значений.</dd>
+          <dt>QoS и домен</dt>
+          <dd>QoS задаёт правила доставки и глубину очереди. Подписки T3 используют <code>BEST_EFFORT</code> и очередь глубины 1, чтобы читать свежие данные даже при потерях. Для связи участникам нужны одинаковый <code>ROS_DOMAIN_ID</code> и совместимые типы сообщений и QoS. При диагностике удобно начать из контейнера Participant, где настройки уже заданы запускателем.</dd>
+          <dt>Время симуляции</dt>
+          <dd><code>/clock</code> — время мира MuJoCo. Если симуляция встала, часы тоже стоят. T3 планирует инференс каждые 20 мс этого времени. T2 проверяет свежесть входа и публикует на границах 10 мс симуляционного времени.</dd>
+          <dt>Сервисы, action и TF</dt>
+          <dd>Сервис — запрос с одним ответом. Action подходит для долгой задачи с прогрессом и итоговым статусом. Например, T5 получает цель через <code>/navigate_to_pose</code>. TF описывает взаимное положение систем координат. T4 публикует <code>odom → trunk</code>, а контур T3 получает ориентацию корпуса из <code>/lowstate</code>.</dd>
         </dl>
-        <p>Блоки shell выполняются из корня Robohack. В командах для Mac Docker и Python запускаются из одной оболочки Lima. В командах для обучения используется Bash в Ubuntu. Замените пути и имена-примеры на свои.</p>
+
+        <h3>Посмотреть ROS 2 в работающем Simulator</h3>
+        <p>После <a href="#evaluate">запуска T3</a> откройте второй терминал. Введите имя Participant из строки <code>Participant=</code> в логе запускателя. Имена запущенных контейнеров также показывает <code>docker ps</code>.</p>
+        <figure class="terminal">
+          <figcaption id="ros-shell-caption">На хосте · открыть терминал Participant</figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="ros-shell-caption"><code>printf 'Имя Participant: '
+read -r PARTICIPANT
+docker exec -it "$PARTICIPANT" bash</code></pre>
+        </figure>
+        <figure class="terminal">
+          <figcaption id="ros-inspect-caption">В контейнере · посмотреть узлы, типы и один отсчёт часов</figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="ros-inspect-caption"><code>source /opt/ros/humble/setup.bash
+source /opt/unitree/local_setup.bash
+ros2 node list
+ros2 topic list -t
+ros2 topic info -v /lowcmd_bare
+ros2 topic echo --once --qos-reliability best_effort /clock</code></pre>
+        </figure>
+        <p>Найдите <code>/t3_policy</code> и <code>/safety_block</code>. Для <code>/lowcmd_bare</code> посмотрите имя издателя, подписчика, тип <code>unitree_go/msg/LowCmd</code> и надёжность доставки. Если часы не идут, команда <code>echo --once</code> ждёт следующего сообщения. Её можно завершить сочетанием <kbd>Ctrl</kbd>+<kbd>C</kbd>.</p>
+        <p><a href="../architecture.md#словарь-ros-2">Словарь проекта</a> · <a href="archive/remote-stage/TEAM-START.md#если-запуск-пошёл-не-по-плану">Диагностика для команды</a></p>
       </section>
 
       <section id="architecture" aria-labelledby="architecture-title">
@@ -290,6 +568,95 @@
         <p>Unitree передаёт ноги в порядке <code>FR FL RR RL</code>, сеть читает <code>FL FR RL RR</code>, в каждой ноге идут <code>hip thigh calf</code>. Перестановка блоков <code>[1,0,3,2]</code> выполняется на входе и на выходе. Контроллер ограничивает цели по суставам и передаёт <code>kp=40</code>, <code>kd=0.5</code> при ходьбе. PD-регулятор привода в упрощённой записи вычисляет <var>τ</var> = <var>K</var><sub>p</sub>(<var>q</var><sub>des</sub> − <var>q</var>) + <var>K</var><sub>d</sub>(<var>dq</var><sub>des</sub> − <var>dq</var>) + <var>τ</var><sub>ff</sub>. Для этих команд <var>dq</var><sub>des</sub> и <var>τ</var><sub>ff</sub> остаются нулевыми. Контакты, пассивное демпфирование и пределы усилий относятся к физике. <a href="../T3/policy.py">Числа и срезы в коде</a> · <a href="../T3/legacy/ML_SPEC.md">Контракт ML</a></p>
       </section>
 
+      <section id="walkthrough">
+        <h2>Одна команда в коде</h2>
+        <p class="lede">Возьмём <code>linear.x = 0.6</code>, <code>linear.y = 0</code> и <code>angular.z = 0</code>. Судья просит двигаться вперёд со скоростью 0,6 м/с. Пройдём по функциям, которые получают эту команду и доводят её до симулятора.</p>
+
+        <div class="table">
+          <table>
+            <caption>Куда идти с конкретным вопросом</caption>
+            <thead><tr><th scope="col">Что ищете</th><th scope="col">Файл и место в коде</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Что запускается в образе</th><td><a href="../entrypoint.sh"><code>entrypoint.sh</code></a> загружает настройки весов и запускает <code>participant.py</code>.</td></tr>
+              <tr><th scope="row">Почему нет новых целей</th><td><a href="../T3/participant.py"><code>participant.py</code></a> читает ROS 2 и проверяет свежесть входа в <code>on_clock()</code>.</td></tr>
+              <tr><th scope="row">Откуда разгон и поправка курса</th><td><a href="../T3/controller.py"><code>controller.py</code></a>, методы <code>_hold_heading()</code> и <code>_shape_forward()</code>.</td></tr>
+              <tr><th scope="row">Как упакованы данные модели</th><td><a href="../T3/policy.py"><code>policy.py</code></a>, метод <code>WalkTheseWays.step()</code>.</td></tr>
+              <tr><th scope="row">Почему T2 отклонил цель</th><td><a href="../T2/safety_block.py"><code>safety_block.py</code></a>, <code>CommandFilter</code> и <code>CommandStream</code>. Геометрия — в <a href="../T2/collision_guard.py"><code>collision_guard.py</code></a>.</td></tr>
+              <tr><th scope="row">Как получены веса и метрики</th><td><a href="../T3/training/README.md"><code>T3/training/</code></a> — сбор данных, обучение и отбор. <a href="../T3/demo.py"><code>demo.py</code></a> — запуск и запись публичных эпизодов.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="code-velocity">1. Узел запоминает скорость</h3>
+        <figure class="terminal source-code">
+          <figcaption id="velocity-caption"><a href="../T3/participant.py">participant.py · on_velocity()</a></figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="velocity-caption"><code>def on_velocity(self, message):
+    # Judge is allowed to publish once and keep the command for the episode.
+    values = (message.linear.x, message.linear.y, message.angular.z)
+    if np.isfinite(values).all():
+        self.velocity = tuple(np.clip(values, -0.6, 0.6))</code></pre>
+        </figure>
+        <ol>
+          <li>ROS вызывает <code>on_velocity()</code>, когда в <code>/cmd_vel</code> приходит <code>Twist</code>. <code>message</code> — это сообщение, а <code>self</code> — сам узел, где хранятся данные между вызовами.</li>
+          <li><code>np.isfinite</code> пропускает обычные числа. <code>np.clip</code> ограничивает значения. Наша команда сохраняется как <code>(0.6, 0.0, 0.0)</code>.</li>
+          <li>Отдельно <code>on_state()</code> сохраняет измеренные углы <code>q</code>, скорости суставов <code>dq</code> и кватернион IMU. <code>on_clock()</code> запускает следующий шаг при свежем состоянии, даже если судья прислал скорость один раз.</li>
+        </ol>
+
+        <h3 id="code-controller">2. Контроллер готовит вход и выбирает момент инференса</h3>
+        <figure class="terminal source-code">
+          <figcaption id="controller-caption"><a href="../T3/controller.py">controller.py · фрагмент command()</a></figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="controller-caption"><code>forward = velocity[0] &gt; 0 and velocity[1] == 0 and velocity[2] == 0
+if self.heading_gain:
+    velocity = self._hold_heading(observation[0], velocity)
+if not forward:
+    self.forward_start_ns = None
+elif self.forward_boost or self.start_ramp_ns or self.lateral_bias:
+    velocity = self._shape_forward(now_ns, velocity)</code></pre>
+        </figure>
+        <p><code>forward</code> отмечает чистое движение вперёд. <code>_hold_heading()</code> запоминает курс и подаёт сети небольшую команду поворота при отклонении. <code>_shape_forward()</code> плавно разгоняет робота. В конфигурации B.R.U.T. через 0,65 с разгона вход сети для команды 0,6 доходит до 0,70 м/с. Фактическую скорость измеряет отдельный наблюдатель.</p>
+        <p>Дальше <code>command()</code> вызывает <code>policy.step()</code> по сетке 20 мс. В промежуточный тик он использует предыдущую цель. Когда команда скорости обнуляется, контроллер возвращает домашнюю цель и коэффициенты удержания.</p>
+
+        <h3 id="code-inference">3. Модель превращает историю в действие</h3>
+        <figure class="terminal source-code">
+          <figcaption id="inference-caption"><a href="../T3/policy.py">policy.py · фрагмент WalkTheseWays.step()</a></figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="inference-caption"><code>history = self.history.ravel()
+latent = run_network(self.adaptation, history)
+action = run_network(self.body, np.concatenate((history, latent)))</code></pre>
+        </figure>
+        <ol>
+          <li><code>ravel()</code> раскладывает 30 кадров по 70 чисел в один вектор из 2100 чисел.</li>
+          <li><code>adaptation</code> сжимает информацию об истории в два латентных признака. Они добавляются ко входу основной сети.</li>
+          <li>Основная сеть <code>body</code> выдаёт 12 нормированных действий. В конце <code>step()</code> умножает их на масштаб, прибавляет нейтральную позу и переставляет цели обратно в порядок Unitree.</li>
+        </ol>
+
+        <h3 id="code-publish">4. ROS-узел упаковывает углы в LowCmd</h3>
+        <figure class="terminal source-code">
+          <figcaption id="publish-caption"><a href="../T3/participant.py">participant.py · завершение on_clock()</a></figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="publish-caption"><code>angles, kp, kd = self.controller.command(now_ns, self.observation, self.velocity)
+command = LowCmd()
+for motor, angle in zip(command.motor_cmd, angles):
+    motor.mode = SERVO_MODE
+    motor.q = float(angle)
+    motor.kp = kp
+    motor.kd = kd
+self.bare_commands.publish(command)</code></pre>
+        </figure>
+        <p><code>zip</code> сопоставляет первые 12 приводов с 12 целями. В сообщении <code>q</code> означает целевой угол в радианах, <code>kp</code> и <code>kd</code> задают реакцию на ошибку положения и скорости. <code>bare_commands</code> публикует предложение в <code>/lowcmd_bare</code>. Симулятор получает команды из следующего топика, <code>/lowcmd</code>.</p>
+
+        <h3 id="code-guard">5. T2 сравнивает новую цель с прошлой принятой</h3>
+        <figure class="terminal source-code">
+          <figcaption id="guard-caption"><a href="../T2/safety_block.py">safety_block.py · фрагмент rejection_reason()</a></figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="guard-caption"><code>angles = self.angles(message)
+if previous_angles is not None:
+    for joint, previous, target in zip(JOINT_NAMES, previous_angles, angles):
+        change = abs(target - previous)
+        if change &gt; MAX_JOINT_STEP:
+            return f"{joint}.q: изменение {degrees(change):.6f}° превышает 5°"</code></pre>
+        </figure>
+        <p>Для каждого сустава <code>previous</code> — предыдущая принятая цель T2. При переходе от 10° к 13° шаг равен 3°. При переходе от 10° к 17° общий фильтр T2 отклонит сырую цель на проверке 5°. В T3 класс <a href="../T3/controller.py"><code>PolicyCommandStream</code></a> заранее подрезает предложенный шаг относительно той же принятой цели, оставляя запас 0,001 рад на округление.</p>
+        <p>Помимо шага, T2 проверяет поля, пределы суставов и коллизии вдоль перехода. Пока новая команда проверяется, поток публикует сохранённую цель. Через 400 мс без свежего входа он переходит к удержанию. Исходники и тесты этих случаев собраны в разделе <a href="#tasks">«T2, T4 и зачёт»</a>.</p>
+      </section>
+
       <section id="tasks" aria-labelledby="tasks-title">
         <h2 id="tasks-title">T2, T4 и зачёт</h2>
         <div class="table">
@@ -305,7 +672,7 @@
           </table>
         </div>
         <h3>Что проверяет Safety Block</h3>
-        <p>T3 ограничивает предложенное изменение до 5° минус 0,001 рад относительно <strong>последней принятой</strong> цели в момент валидации. Это оставляет запас на округление ROS-сообщения и учитывает, что очередь может продвинуться во время вычисления. T2 проверяет конечность значений, режим и границы суставов. Для самоколлизий проверяются конечные позы и промежуточные точки линейного перехода с шагом до 0,1° по каждому суставу. В проверяемых парах учитывается проникновение более 1 мм. Проверка коллизии выполняется в отдельном потоке, а публикация сохраняется. При пропадании новых сообщений на 400 мс симуляционного времени код переходит на удержание последней принятой цели с <code>kp=40</code>, <code>kd=2</code> и нулевыми <code>dq</code> и <code>tau</code>.</p>
+        <p>T3 ограничивает предложенное изменение до 5° минус 0,001 рад относительно <strong>последней принятой</strong> цели в момент валидации. Это оставляет запас на округление ROS-сообщения и учитывает, что очередь может продвинуться во время вычисления. T2 проверяет конечность значений, режим и границы суставов. При проверке самоколлизий код делит каждый интервал исходной сетки 0,1° пополам и получает фактический шаг до 0,05°. В проверяемых парах учитывается проникновение более 1 мм. Проверка коллизии выполняется в отдельном потоке, а публикация сохраняется. При пропадании новых сообщений на 400 мс симуляционного времени код переходит на удержание последней принятой цели с <code>kp=40</code>, <code>kd=2</code> и нулевыми <code>dq</code> и <code>tau</code>.</p>
         <p>Регламент T2 требует безопасного удержания не позднее 0,5 с и измеряет именно выход <code>/lowcmd</code>: средняя частота не ниже 50 Гц за 5 с симуляции, максимальный интервал до 100 мс. Средняя частота за целый эпизод из <code>demo.py</code> помогает отладке. Для проверки конкретного окна используйте измеритель T2. <a href="HACKATHON.md#source-3">ТЗ T2</a> · <a href="../T2/collision_guard.py">Проверка коллизий</a> · <a href="../T2/t2_checks.py">Проверки T2</a></p>
         <h3>Какую пользу от T4 можно перенести</h3>
         <p>В T4 доступны <code>/imu/data</code>, <code>/scan</code>, <code>/joint_states</code>, фронтальная RGB-D камера и <code>/clock</code>. Одометрия должна публиковаться с согласованными позой, временем и кадрами <code>odom</code> и <code>trunk</code> с частотой от 20 Гц. Регламент оценивает относительную ошибку движения на отрезках около метра и дрейф после остановки. Текущая реализация T4 использует лидар и IMU: интерполирует ориентацию к отметке скана, проецирует лучи и оценивает XY сопоставлением сканов.</p>
@@ -319,8 +686,255 @@
         <p>Локальные цели проекта — 10/10, медиана времени до 9 с и улучшение сноса. Judge определяет результат по приватному истинному состоянию. В локальной копии публичного симулятора траекторию для оценки записывает наблюдатель <code>demo.py</code> по <code>/odom/ground_truth</code>. Время и боковой снос сравниваются дополнительно к числу успехов. <a href="HACKATHON.md#source-4">ТЗ T3</a> · <a href="../T3/demo.py">Локальный измеритель</a></p>
       </section>
 
+      <section id="read" aria-labelledby="read-title">
+        <h2 id="read-title">Код и диагностика</h2>
+        <p>Теперь можно отдельно повторить расчёт модели и проверки вокруг неё. Для чтения рабочего контура по файлам используйте раздел <a href="#walkthrough">«Одна команда в коде»</a>.</p>
+        <h3 id="cpu-frame">Воспроизвести один кадр на CPU</h3>
+        <p>Для этого примера достаточно Python 3 и NumPy. Мы передадим одинаковое наблюдение стоковой модели и B.R.U.T. с пустой историей. Команда <code>0.3</code> здесь поступает непосредственно в модель. В обычном запуске её готовит контроллер. <a href="../T3/legacy/ML_SPEC.md">Исходный кадр и единицы</a></p>
+        <figure class="terminal"><figcaption id="cpu-caption">Из корня проекта · один кадр, два набора весов</figcaption><pre tabindex="0" role="region" aria-labelledby="cpu-caption"><code>python3 - &lt;&lt;'PY'
+from pathlib import Path
+
+import numpy as np
+from T3.policy import WalkTheseWays
+
+imu = [0.999965, -0.000938, -0.008262, 0.000162]
+q = [-0.003237, 0.820020, -1.825633, 0.003391, 0.820740, -1.828031,
+     -0.003579, 0.834104, -1.858165, 0.004525, 0.834706, -1.860273]
+dq = [-0.001574, -0.004156, 0.000381, 0.001474, -0.004225, 0.000130,
+      -0.001965, -0.003039, -0.004386, 0.002150, -0.003145, -0.004513]
+cmd = [0.3, 0.0, 0.0]
+checkpoints = Path("T3/checkpoints")
+for filename in ("walk_these_ways.npz", "B.R.U.T.npz"):
+    model = WalkTheseWays(checkpoints / filename)
+    first = model.step(imu, q, dq, cmd)
+    model.reset()
+    again = model.step(imu, q, dq, cmd)
+    assert first.shape == (12,) and np.isfinite(first).all()
+    np.testing.assert_array_equal(first, again)
+    print(filename, np.round(first, 6))
+PY</code></pre></figure>
+        <p>Для первой ноги (<code>FR</code>) у стока ожидаются примерно <code>−0.136432, 0.992386, −1.933882</code>, у B.R.U.T. — <code>−0.139288, 1.102801, −1.944792</code> рад. Загрузки отличаются только весами. После <code>reset()</code> повторяются те же цели, потому что история снова пуста. Поведение на ногах проверяет целый эпизод.</p>
+        <div class="frame-inspector">
+          <div class="frame-control" hidden>
+            <label for="frame-leg">Суставы какой ноги показать?</label>
+            <select id="frame-leg">
+              <option value="FR">FR · передняя правая</option>
+              <option value="FL">FL · передняя левая</option>
+              <option value="RR">RR · задняя правая</option>
+              <option value="RL">RL · задняя левая</option>
+            </select>
+          </div>
+          <div class="table">
+            <table>
+              <caption>Целевые углы одного кадра, рад</caption>
+              <thead><tr><th scope="col">Сустав</th><th scope="col">Сток</th><th scope="col">B.R.U.T.</th></tr></thead>
+              <tbody data-frame-leg="FR">
+                <tr><th scope="row"><code>FR_hip</code></th><td>−0.136432</td><td>−0.139288</td></tr>
+                <tr><th scope="row"><code>FR_thigh</code></th><td>0.992386</td><td>1.102801</td></tr>
+                <tr><th scope="row"><code>FR_calf</code></th><td>−1.933882</td><td>−1.944792</td></tr>
+              </tbody>
+              <tbody data-frame-leg="FL">
+                <tr><th scope="row"><code>FL_hip</code></th><td>0.147656</td><td>0.176206</td></tr>
+                <tr><th scope="row"><code>FL_thigh</code></th><td>1.092429</td><td>1.12591</td></tr>
+                <tr><th scope="row"><code>FL_calf</code></th><td>−1.850047</td><td>−1.871914</td></tr>
+              </tbody>
+              <tbody data-frame-leg="RR">
+                <tr><th scope="row"><code>RR_hip</code></th><td>−0.003775</td><td>−0.006781</td></tr>
+                <tr><th scope="row"><code>RR_thigh</code></th><td>1.087712</td><td>1.04572</td></tr>
+                <tr><th scope="row"><code>RR_calf</code></th><td>−1.23729</td><td>−1.265938</td></tr>
+              </tbody>
+              <tbody data-frame-leg="RL">
+                <tr><th scope="row"><code>RL_hip</code></th><td>0.038634</td><td>−0.011051</td></tr>
+                <tr><th scope="row"><code>RL_thigh</code></th><td>1.092686</td><td>1.124692</td></tr>
+                <tr><th scope="row"><code>RL_calf</code></th><td>−1.197729</td><td>−1.254627</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3 id="local-checks">Проверить фильтр и контроллер</h3>
+        <figure class="terminal"><figcaption id="check-caption">Из корня проекта · быстрые тесты без ROS 2</figcaption><pre tabindex="0" role="region" aria-labelledby="check-caption"><code>python3 T2/safety_block.py --self-test
+PYTHONPATH=T2 python3 T3/test_controller.py -v HeadingHoldTest</code></pre></figure>
+        <p>Первая команда проверяет границы <code>float32</code>, поля сообщения и переходы T2. Вторая проверяет разгон и удержание курса T3. Для геометрических проверок подготовьте MuJoCo 3.3.7 и выполните <code>python3 T2/safety_block.py --collision-test</code>. Полный набор тестов контроллера и команды для Simulator перечислены в README T3. <a href="../T2/README.md#проверки-при-разработке">Проверки T2</a> · <a href="../T3/README.md#пощупать-руками">Проверки T3</a></p>
+        <details class="disclosure">
+          <summary>Архив · повторить экспорт JIT → NPZ</summary>
+          <p>Для экспорта PPO используйте окружение с PyTorch и NumPy. Команда сохраняет результат во временный каталог. <a href="../T3/checkpoints/README.md">Происхождение и точность экспорта</a></p>
+          <figure class="terminal"><figcaption>Архив PPO · экспорт весов</figcaption><pre tabindex="0"><code>run_dir='/path/to/run-YYYYMMDDTHHMMSSZ-XXXXXX'
+export_dir=$(mktemp -d)
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -m T3.checkpoints.convert \
+  "$run_dir/checkpoints" "$export_dir/walk_these_ways.npz"</code></pre></figure>
+        </details>
+
+        <h3>Если что-то остановилось</h3>
+        <div class="table">
+          <table>
+            <caption>Первый шаг диагностики по симптому</caption>
+            <thead><tr><th scope="col">Симптом</th><th scope="col">Действие</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Ubuntu не видит GPU</th><td>Сначала <code>nvidia-smi</code>. В WSL проверьте версию WSL 2 и драйвер на Windows, затем повторите подготовку. Если импорт проходит, но Isaac Gym не создаёт симуляцию, проверьте на нативной Ubuntu 20.04 с NVIDIA.</td></tr>
+              <tr><th scope="row">Isaac просит архив</th><td>Укажите Preview 4 через <code>--isaac-gym</code> в <code>train.sh</code>. Обёртка A/B использует подготовленный кэш по умолчанию. <code>--prepare-only</code> проверяет зависимости.</td></tr>
+              <tr><th scope="row">Кэш занят или GPU упирается в видеопамять</th><td>Дождитесь прежде запущенного процесса в этом кэше. При нехватке VRAM попробуйте короткий запуск с 128 или 512 средами через <code>train.sh</code>. Для сравнения двух новых ручных прогонов выставьте одинаковое число сред и общие параметры, A/B-обёртка фиксирует 1024.</td></tr>
+              <tr><th scope="row">В W&amp;B пусто</th><td>Сверьте <code>effective_mode</code> в <code>wandb_status.json</code>, проект и имя группы, проверьте API и скрытый ввод ключа. Локально смотрите <code>metrics.jsonl</code>; сообщения об ошибках SDK остаются в <code>training.log</code>.</td></tr>
+              <tr><th scope="row">Docker не запускает linux/amd64</th><td>Войдите в нужный профиль Lima, проверьте <code>docker version</code>, доступ к демону и поддержку amd64. Сборка должна загрузить тег в текущий Docker с <code>--load</code>.</td></tr>
+              <tr><th scope="row">Нет телеметрии в demo.py</th><td>Проверьте путь <code>run_local.py</code>, наличие образов в том же Docker и запуск пары в T3 headless. Смотрите stderr либо <code>candidate-*/demo.log</code>. <code>--wait</code> — лимит ожидания телеметрии по часам. <code>--duration</code> — лимит зачётного времени симуляции.</td></tr>
+              <tr><th scope="row">Цели вычисляются, робот стоит</th><td>Проверьте свежесть <code>/lowstate</code>, наличие команды скорости и разницу между <code>/lowcmd_bare</code> и <code>/lowcmd</code>. Для отказов защиты смотрите предел перехода, самоколлизию и предыдущую принятую цель.</td></tr>
+              <tr><th scope="row">Походка неустойчива</th><td>Сверьте WXYZ с XYZW, порядок ног, нейтральные углы, масштабы действий и PD-параметры. Сравните 20 мс инференса и 10 мс целеуказания. По <code>straight_metrics.py</code> проверьте также ошибку курса и боковой снос.</td></tr>
+              <tr><th scope="row">Сборка остановилась на контрольной сумме</th><td>Сверьте вариант образа, имя <code>.npz</code> и его SHA-256 по каталогу T3. Для архивного экспорта проверьте манифест и сохранённые JIT-файлы в <code>run-*</code>.</td></tr>
+              <tr><th scope="row">FFmpeg получает пустой поток</th><td>Убедитесь, что путь к трассе доступен из Docker, и посмотрите ошибку <code>render</code> перед сообщением FFmpeg. Для рендера нужен рабочий EGL; запись JSON и измерение метрик работают без него.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="evaluate" aria-labelledby="evaluate-title">
+        <h2 id="evaluate-title">Запуск и проверка B.R.U.T.</h2>
+        <p class="lede">Первый эпизод отвечает на простой вопрос. Прошёл ли Go1 три метра без падения, и где это видно в данных? Веса B.R.U.T. (<code>v6-last-two-8</code>) уже лежат в репозитории.</p>
+        <h3>Подготовить Participant и Simulator</h3>
+        <p>Откройте корень репозитория в терминале с работающим Docker. Сборка использует <code>linux/amd64</code>. Скрипт проверяет платформу, пользователя и ответ <code>ping</code> без сети.</p>
+        <figure class="terminal">
+          <figcaption id="build-caption">Собрать образ B.R.U.T. с тегом t3:latest</figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="build-caption"><code>bash T3/build_final.sh</code></pre>
+        </figure>
+        <p>Затем выполните подготовку публичного Simulator по <a href="../README.md#публичный-симулятор">корневому README</a>. Переменные <code>SIM_ROOT</code> и <code>SIM_IMAGE</code> должны быть заданы в том же терминале. Тег <code>t3:latest</code> указывает на образ, собранный предыдущей командой. Варианты <code>ridge</code>, <code>v0</code> и <code>stock</code> описаны в <a href="../T3/README.md#финальный-образ">README T3</a>.</p>
+
+        <h3>Записать один эпизод</h3>
+        <figure class="terminal">
+          <figcaption id="episode-caption">Публичный Simulator · команда 0,6 м/с</figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="episode-caption"><code>episode_dir="output/t3-training/brut-check-$(date +%s)"
+python3 T3/demo.py series "$SIM_ROOT/run_local.py" \
+  --sim-image "$SIM_IMAGE" --participant-image t3:latest \
+  --speed 0.6 --count 1 --output "$episode_dir"
+python3 -m T3.straight_metrics "$episode_dir"</code></pre>
+        </figure>
+        <ol>
+          <li>Запускатель создаёт новую пару Simulator и Participant. Наблюдатель подаёт скорость и пишет <code>episode-01.json</code> в указанный каталог.</li>
+          <li>Найдите <code>result</code> в JSON и строку <code>N/M successful episodes</code> в терминале. <code>success</code> означает прохождение 3 м за зачётное время, <code>fall</code> — падение, <code>timeout</code> — время закончилось.</li>
+          <li>Для сравнения сохраните тег образа, скорость, число успехов, время и снос. Для следующей серии возьмите другой каталог, а при сравнении двух моделей задайте одинаковые условия.</li>
+        </ol>
+        <p><code>straight_metrics.py</code> отмеряет путь после 1,5 с прогрева от исходной оси. Пик сноса — самое большое поперечное отклонение на этом участке. Наблюдатель получает фактическое движение из <code>/odom/ground_truth</code> публичного Simulator, политика получает измерения суставов и IMU из <code>/lowstate</code>. <a href="../T3/demo.py">Запуск и запись</a> · <a href="../T3/straight_metrics.py">Расчёт сноса</a></p>
+
+        <h3>Как читать сохранённые результаты</h3>
+        <div class="table">
+          <table>
+            <caption>Две проверки с разными условиями</caption>
+            <thead><tr><th scope="col">Где проверяли</th><th scope="col">Что получилось</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Нативный MuJoCo · holdout</th><td>B.R.U.T. завершил 21 эпизод без падений и отклонений Safety Block. На 0,6 м/с время до 3 м составило 5,14–5,24 с.</td></tr>
+              <tr><th scope="row">Публичный ROS 2 / MuJoCo · образ <code>2b2101f</code></th><td>На 0,6 м/с прошли 5 из 10. Успешные эпизоды заняли 8,52–10,43 с. Остальные дали одно падение и четыре тайм-аута.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Сохраняйте название стенда рядом с цифрами. Публичная серия относится к конкретному образу из каталога, а нативная проверка — к трём отдельным сценариям отбора. <a href="../T3/MODELS.md#v6-last-two-8">Карточка B.R.U.T. и происхождение результатов</a></p>
+
+        <h3>Сделать видео из записи</h3>
+        <p><code>render</code> воспроизводит позы из JSON на MJCF-модели и отдаёт RGB-кадры в стандартный вывод. FFmpeg кодирует поток в MP4. Это просмотр записанной траектории, включая прогрев. Команда рассчитана на сохранённую запись и доступный EGL. В Lima можно использовать FFmpeg внутри VM, если он установлен.</p>
+        <figure class="terminal"><figcaption>Linux или Lima с FFmpeg · отрисовать первый эпизод</figcaption><pre tabindex="0"><code>docker run --rm --pull never --platform linux/amd64 --network none -e MUJOCO_GL=egl \
+  -v "$PWD/T3/demo.py:/tmp/demo.py:ro" \
+  -v "$PWD/$episode_dir/episode-01.json:/tmp/episode.json:ro" \
+  --entrypoint python3 t3:latest \
+  /tmp/demo.py render /tmp/episode.json /opt/t2/model/scene.xml \
+  | ffmpeg -n -f rawvideo -pixel_format rgb24 -video_size 960x540 -framerate 30 \
+      -i pipe:0 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$episode_dir/t3-demo.mp4"</code></pre></figure>
+        <p>Если FFmpeg установлен только на Mac, выполните команду Docker через <code>limactl shell</code> и передайте поток FFmpeg в терминале macOS. Подставьте фактический <code>episode-01.json</code> из своего каталога. <a href="../T3/README.md#публичный-симулятор">Параметры рендера</a></p>
+
+        <details class="disclosure">
+          <summary>Архив · сравнить старые PPO-чекпойнты</summary>
+        <h3>Собрать выбранные веса</h3>
+        <p>Укажите конкретный <code>run-*</code>, где есть экспорт и подтверждение. Если взяли первую ветку, укажите путь через <code>straightness</code>, для контрольной — через <code>control</code>. Этот рецепт PPO относится к архивной ревизии. См. <a href="../T3/legacy/README.md">инструкцию по подготовке <code>ppo_repo</code></a>. Для пакетного примера сначала соберите <code>t3:stock</code> командой <code>bash T3/build_final.sh stock</code>. С флагом <code>--validated</code> сравнение использует настройки контроллера из образа.</p>
+        <figure class="terminal"><figcaption>В Lima или на Linux · один вариант вручную</figcaption><pre tabindex="0"><code>run_dir='output/t3-training/received-DATE/straightness-BATCH/straightness/run-RUN'
+bash "$ppo_repo/T3/build_trained.sh" "$run_dir" go1-participant:t3-trained
+trained_trace_dir=$(mktemp -d /tmp/t3-trained.XXXXXX)
+printf 'Trace directory: %s\n' "$trained_trace_dir"
+python3 T3/demo.py series "$SIM_ROOT/run_local.py" \
+  --sim-image "$SIM_IMAGE" --participant-image go1-participant:t3-trained \
+  --speed 0.6 --count 10 --output "$trained_trace_dir"</code></pre></figure>
+        <p>Сборщик проверяет все требуемые файлы и суммы, структуру NPZ и изменение весов относительно исходного чекпойнта и стоковых тензоров. Он упаковывает заявленный <code>self_trained_rl:true</code> только после этих проверок. При отказе начните с <code>validation-summary.json</code> и целостности переданного <code>run-*</code>.</p>
+
+        <h3>Пакетная проверка A/B и стока</h3>
+        <p><code>evaluate_night.sh</code> также подходит для <code>straightness-*</code>. Он ищет эксперименты по <code>experiment.txt</code>; можно передать и отдельный <code>run-*</code>, и один или несколько родительских каталогов. Скрипт сам собирает кандидатов с уникальными тегами и запускает одинаковые серии. Вариант с <code>selected_iteration: 0</code> получает статус <code>initial_checkpoint_retained</code>.</p>
+        <figure class="terminal"><figcaption>В Lima или на Linux · обе ветки и исходные веса</figcaption><pre tabindex="0"><code>group='output/t3-training/received-DATE/straightness-BATCH'
+evaluation_root=$(mktemp -d /tmp/t3-evaluate.XXXXXX)
+evaluation="$evaluation_root/results"
+bash T3/legacy/evaluate_night.sh --ppo-checkout "$ppo_repo" "$group" \
+  --launcher "$SIM_ROOT/run_local.py" --sim-image "$SIM_IMAGE" \
+  --speed 0.6 --count 10 --rank-by cross-track \
+  --min-successes 10 --max-median-time 9.0 \
+  --validated --baseline-image t3:stock --output "$evaluation"</code></pre></figure>
+        <p>Без флага ранжирования используется <code>--rank-by time</code>. Значение <code>cross-track</code> учитывает медианный пиковый снос после числа успехов. Явный <code>--output</code> должен указывать на ещё не существующий каталог. По умолчанию создаётся временное имя внутри <code>output/t3-training</code>. По умолчанию Simulator — <code>robohack-t2-sim-source:local</code>, поэтому при использовании скачанного registry-образа передайте его явно. Список параметров можно получить через <code>bash T3/legacy/evaluate_night.sh --help</code>.</p>
+        <p>Пути <code>/tmp/t3-*</code> доступны на запись даже при монтировании исходников только для чтения. После проверки скопируйте нужный каталог на Mac. В Linux можно оставить результаты в выбранной рабочей папке.</p>
+        <figure class="terminal"><figcaption>Из терминала macOS · скопировать папку результатов из Lima</figcaption><pre tabindex="0"><code>guest_results='/tmp/t3-evaluate.REPLACE_WITH_PRINTED_SUFFIX/results'
+mkdir -p output/t3-training
+host_results=$(mktemp -d output/t3-training/evaluation-from-lima.XXXXXX)
+limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
+        <p>Откройте <code>summary.json</code>, затем <code>candidate-*/build.log</code>, <code>demo.log</code> и <code>episodes</code>. <code>best_trained</code> — лучший обученный кандидат среди прошедших заданные фильтры. При ранжировании по сносу и успешной базовой серии <code>best_trained_beating_baseline</code> дополнительно требует не меньше успехов, меньшую медиану пика и худший пик не выше стокового. Значение <code>null</code> означает, что такой кандидат не найден. Скрипт возвращает 0 при наличии <code>best_trained</code>. Если кандидаты отсутствуют, стоковые измерения всё равно остаются в сводке, когда серия стока прошла. <a href="../T3/legacy/evaluate_night.sh">Логика отбора и статусы</a></p>
+
+        </details>
+      </section>
+
       <section id="rl" aria-labelledby="rl-title">
-        <h2 id="rl-title">Как учится политика</h2>
+        <h2 id="rl-title">Как Go1 учится с подкреплением</h2>
+        <p class="lede">У тренера нет списка правильных углов для каждого шага. Он даёт роботу пробовать разные действия в симуляторе и выясняет, после каких действий робот точнее следует команде и реже падает.</p>
+        <ol>
+          <li><strong>Среда</strong> хранит состояние робота и мира. В наших PPO-экспериментах физику считал Isaac Gym. <strong>Агент</strong> получает наблюдение — доступные ему измерения и историю команд.</li>
+          <li><strong>Политика</strong> выбирает действие. В Go1 это 12 чисел, из которых получаются суставные цели. Действие меняет позу и влияет на то, что агент увидит на следующем шаге.</li>
+          <li><strong>Награда</strong> — число за результат шага. Есть смысл учитывать последствия вперёд. Быстрый шаг приносит пользу, но падение через два шага меняет оценку всей последовательности.</li>
+        </ol>
+        <p>Постановку, где состояние и действие определяют распределение следующего состояния и награды, называют марковским процессом принятия решений (MDP). Политика Go1 видит только часть состояния. Трение и нагрузку она может косвенно оценить по тому, как робот реагировал на прошлые действия.</p>
+        <p>Возврат — сумма ближайших и будущих наград. Коэффициент <var>γ</var> уменьшает вес дальних. В учебном эпизоде с наградами <code>+1, +1, −2</code> при <var>γ</var> = 0,9 возврат с первого шага равен <code>1 + 0.9 × 1 − 0.9² × 2 = 0.28</code>. Итог зависит даже от падения через несколько шагов.</p>
+
+        <h3>Зачем нужны актор и критик</h3>
+        <p><strong>Актор</strong> задаёт распределение действий. В обучении из него выбирают действие, чтобы испытать разные варианты. <strong>Критик</strong> оценивает ожидаемую будущую награду. Если результат оказался лучше ожидания, оценка преимущества (<em>advantage</em>) положительная, и тренировке выгодно чаще выбирать похожее действие в похожей ситуации. В PPO для оценки преимущества используют несколько шагов траектории.</p>
+        <p>После сбора траекторий PPO обновляет актор на записанных действиях. Он сравнивает, насколько правдоподобно то же действие при новых и старых весах. Отношение <var>r</var> = 1,3 значит, что новая плотность в выбранной точке в 1,3 раза выше старой. В упражнении можно увидеть, в какой момент дальнейший рост перестаёт улучшать цель PPO.</p>
+
+        <div id="rl-demo">
+  <div class="rl-card" aria-labelledby="rl-reward-heading">
+    <h3 id="rl-reward-heading">Какую походку поощрит награда?</h3>
+    <p>Go1 дважды шёл вперёд по 10 секунд. Быстрая походка увела его вправо. При прямой походке робот прошёл вперёд на 0,6 м меньше. Сравните эти два вымышленных прохода по учебной формуле.</p>
+    <p class="rl-equation">Очки = метры вперёд − вес штрафа × метры сноса</p>
+    <div class="rl-control" hidden>
+      <label for="rl-weight">Вес штрафа за боковой снос <strong id="rl-weight-value">0,5</strong></label>
+      <input id="rl-weight" type="range" min="0" max="3" step="0.25" value="0.5" aria-describedby="rl-weight-hint">
+      <small id="rl-weight-hint">Попробуйте вес 1, а затем 2. Что изменится?</small>
+    </div>
+    <div class="rl-scores">
+      <div class="rl-score" id="rl-fast"><span><b>Быстрая</b><small>4,8 м вперёд · 0,6 м сноса</small></span><strong id="rl-fast-value">4,50</strong><div aria-hidden="true"><i style="width:90%"></i></div></div>
+      <div class="rl-score" id="rl-straight"><span><b>Прямая</b><small>4,2 м вперёд · 0 м сноса</small></span><strong id="rl-straight-value">4,20</strong><div aria-hidden="true"><i style="width:84%"></i></div></div>
+    </div>
+    <p class="rl-feedback" id="rl-reward-result" role="status">При весе 0,5 выигрывает быстрая походка с 4,50 очка. При весе 1 будет ничья, а при весе 2 победит прямая.</p>
+  </div>
+
+  <div class="rl-card" aria-labelledby="rl-ppo-heading">
+    <h3 id="rl-ppo-heading">Когда PPO перестаёт поощрять изменение?</h3>
+    <p>Рассмотрим одно действие. <var>A</var> показывает, насколько его результат оказался лучше или хуже ожидаемого. <var>r</var> показывает, во сколько раз охотнее новая политика выбирает это действие в той же ситуации. При <var>r</var> = 1 предпочтение осталось прежним.</p>
+    <p class="rl-equation" aria-label="Вклад равен меньшему из двух произведений: r на A и r, ограниченное диапазоном от 0,8 до 1,2, на A.">L = min(r × A, clip(r, 0.8, 1.2) × A)</p>
+    <div class="rl-control" hidden>
+      <fieldset><legend>Исход действия</legend>
+        <div class="rl-options">
+          <label><input type="radio" name="rl-advantage" value="0.5" checked> Лучше ожидаемого <b>+0,5</b></label>
+          <label><input type="radio" name="rl-advantage" value="-0.5"> Хуже ожидаемого <b>−0,5</b></label>
+        </div>
+      </fieldset>
+      <label for="rl-ratio">Как изменился выбор действия, <var>r</var> <strong id="rl-ratio-value">1,4</strong></label>
+      <input id="rl-ratio" type="range" min="0.4" max="1.6" step="0.1" value="1.4" aria-describedby="rl-ratio-hint">
+      <small id="rl-ratio-hint">Сравните 0,6 и 1,4 при каждом знаке A.</small>
+    </div>
+    <figure class="rl-plot" hidden>
+      <figcaption><span class="rl-key">Вклад в обновление L</span> <span class="rl-key rl-raw">Без ограничения r × A</span></figcaption>
+      <canvas id="rl-curve" aria-hidden="true"></canvas>
+    </figure>
+    <dl class="rl-calcs">
+      <div><dt>r × A</dt><dd id="rl-raw-value">0,70</dd></div>
+      <div><dt>clip(r) × A</dt><dd id="rl-clip-value">0,60</dd></div>
+      <div><dt>Меньшее, L</dt><dd id="rl-loss-value">0,60</dd></div>
+    </dl>
+    <p class="rl-feedback" id="rl-ppo-result" role="status">При A = +0,5 рост r сверх 1,2 оставляет вклад равным 0,60. При A = −0,5 ограничение действует с другой стороны: уменьшение r ниже 0,8 оставляет вклад равным −0,40.</p>
+  </div>
+</div>
+
+        <p>Порядок введения от агента и среды до градиента политики, actor–critic и PPO опирается на <a href="https://www.hse.ru/ma/mlds/courses/1163554944.html">открытую программу магистерского курса ВШЭ «Обучение с подкреплением»</a>. Формула clipping и её график разобраны в <a href="https://arxiv.org/abs/1707.06347">оригинальной статье PPO</a>. Примеры с Go1 — учебные.</p>
+
+        <details class="disclosure">
+        <summary>Подробнее · наблюдения, параметры PPO и проверка в двух симуляторах</summary>
         <p class="lede">RL подбирает действия по последствиям. Во время обучения Go1 пробует разные движения суставов и получает численную оценку того, как прошёл очередной шаг.</p>
         <h3>Состояние, наблюдение, действие</h3>
         <p>Марковский процесс принятия решений, или MDP, задаётся состояниями <var>s</var>, действиями <var>a</var>, вероятностью перехода <var>P</var>(<var>s</var>′ | <var>s</var>, <var>a</var>), наградой <var>r</var> и дисконтом <var>γ</var>. Марковское состояние содержит всё, что влияет на распределение следующего состояния при известном действии. Для Go1 сюда можно включить позу и скорости корпуса и суставов, параметры контакта, фазу шага и текущую цель привода. Скрытые параметры среды и память контроллера входят в полное состояние, если влияют на будущие переходы.</p>
@@ -369,66 +983,89 @@
           <li><strong>Публичный MuJoCo.</strong> Проверяет реальный Safety Block из Participant, ROS 2 и другие контакты. В финальном прогоне используйте одинаковый Simulator, скорость, версию кода и число эпизодов для всех кандидатов.</li>
         </ol>
         <p>При расхождении результатов первым делом сравнивайте периоды событий, перестановку суставов, домашнюю позу, траекторию после фильтра T2 и работу на переходе из прогрева. <a href="../T3/legacy/training/walk-these-ways.patch">Конфигурация переноса</a> · <a href="../T3/legacy/EXPERIMENTS.md">Приоритеты экспериментов</a></p>
+        </details>
       </section>
 
-      <section id="formulas" aria-labelledby="formulas-title">
-        <h2 id="formulas-title">Формулы улучшений</h2>
-        <p class="lede">Чтобы менять обучение осмысленно, полезно знать, чем управляет каждый коэффициент и какую метрику смотреть после изменения.</p>
+      <section id="distill" aria-labelledby="distill-title">
+        <h2 id="distill-title">Как обучили B.R.U.T.</h2>
+        <p class="lede">Родительская политика <code>v0</code> уже умела ходить, но часто двигалась медленнее заданного. Для B.R.U.T. команда записала удачные действия и обучила сеть повторять их. Так показатели движения можно улучшать, сохраняя большую часть исходной сети.</p>
 
-        <h3>От преимущества к шагу Adam</h3>
-        <p>Введём маску <var>m</var><sub>t</sub> = 1 − <var>done</var><sub>t</sub>. Она обрывает вклад следующего состояния на границе эпизода. Для прерываний по лимиту времени PPO отдельно добавляет поправку к награде. Здесь <var>r</var>′ означает награду после такой обработки, <var>A</var> — сырое преимущество GAE, а <var>Â</var> — то, что получает формула PPO после нормализации на собранном rollout.</p>
-        <div class="formula">
-          <var>δ</var><sub>t</sub> = <var>r</var>′<sub>t</sub> + <var>γm</var><sub>t</sub><var>V</var><sub>t+1</sub> − <var>V</var><sub>t</sub><br>
-          <var>A</var><sub>t</sub> = <var>δ</var><sub>t</sub> + <var>γλm</var><sub>t</sub><var>A</var><sub>t+1</sub> &nbsp;·&nbsp; <var>R</var><sub>t</sub> = <var>A</var><sub>t</sub> + <var>V</var><sub>t</sub><br>
-          <var>Â</var><sub>t</sub> = (<var>A</var><sub>t</sub> − mean(<var>A</var>)) / (std(<var>A</var>) + 10<sup>−8</sup>).
-        </div>
-        <p>Критик учится предсказывать цель <var>R</var><sub>t</sub>. Код сравнивает две квадратичные ошибки, с текущим прогнозом <var>V</var> и с прогнозом <var>V</var><sub>clip</sub>, ограниченным около значения из rollout. Берётся большая ошибка. PPO минимизирует <var>J</var>, поэтому цель актора <var>L</var><sub>clip</sub> из предыдущего раздела входит со знаком минус. В журнале этому слагаемому соответствует <code>surrogate_loss</code>.</p>
-        <div class="formula">
-          <var>V</var><sub>clip</sub> = <var>V</var><sub>old</sub> + clip(<var>V</var> − <var>V</var><sub>old</sub>, −0,2, 0,2)<br>
-          <var>L</var><sub>V</sub> = mean[max((<var>V</var> − <var>R</var>)², (<var>V</var><sub>clip</sub> − <var>R</var>)²)]<br>
-          <var>J</var> = −<var>L</var><sub>clip</sub> + <var>L</var><sub>V</sub> − 0,01 · mean(<var>H</var>(<var>π</var>)).
-        </div>
-        <p>Для независимых нормальных действий <var>H</var>(<var>π</var>) = ∑<sub>j</sub> ln(<var>σ</var><sub>j</sub>√(2πe)). Этот член поощряет исследование через разброс <var>σ</var>, который обучается для каждой из 12 координат. Среднее действия зависит от тела актора и модуля адаптации, поэтому оба получают градиент от PPO. Отдельный шаг Adam обновляет модуль адаптации по MSE между его выходом и привилегированными признаками. Его <code>adaptation_test_loss</code> считается на отложенной части того же мини-батча. Проверка походки использует отдельные среды Isaac Gym. <a href="https://github.com/Improbable-AI/walk-these-ways/blob/0e7236bdc81ce855cbe3d70345a7899452bdeb1c/go1_gym_learn/ppo_cse/ppo.py#L120-L169">Функции потерь в исходном PPO</a> · <a href="https://github.com/Improbable-AI/walk-these-ways/blob/0e7236bdc81ce855cbe3d70345a7899452bdeb1c/go1_gym_learn/ppo_cse/rollout_storage.py#L65-L85">Нормализация advantage</a></p>
-        <p>Перед основным шагом Adam масштабируется общий градиент <var>g</var>, если его норма превышает 1. Например, градиент с нормой 2,5 умножается примерно на 0,4. Сам Adam сглаживает градиенты и их квадраты, корректирует начальное смещение этих оценок и делит первую оценку на корень из второй. Ниже <var>k</var> — номер шага оптимизатора, <var>m̂</var> и <var>v̂</var> — оценки с поправкой на начальное смещение. В A/B базовый learning rate <var>η</var> равен 5·10<sup>−5</sup> на всём прогоне, а для отдельного шага адаптации равен 10<sup>−4</sup>. У второго шага в текущем коде нет отдельного ограничения нормы.</p>
-        <div class="formula">
-          <var>g</var><sub>clip</sub> ≈ <var>g</var> · min(1, 1 / ‖<var>g</var>‖<sub>2</sub>) для ‖<var>g</var>‖<sub>2</sub> &gt; 0<br>
-          <var>m</var><sub>k</sub> = 0,9<var>m</var><sub>k−1</sub> + 0,1 <var>g</var><sub>clip</sub> &nbsp;·&nbsp;
-          <var>v</var><sub>k</sub> = 0,999<var>v</var><sub>k−1</sub> + 0,001 <var>g</var><sub>clip</sub>²<br>
-          <var>m̂</var><sub>k</sub> = <var>m</var><sub>k</sub>/(1 − 0,9<sup>k</sup>) &nbsp;·&nbsp;
-          <var>v̂</var><sub>k</sub> = <var>v</var><sub>k</sub>/(1 − 0,999<sup>k</sup>)<br>
-          <var>θ</var><sub>k+1</sub> = <var>θ</var><sub>k</sub> − <var>η</var> · <var>m̂</var><sub>k</sub> / (√<var>v̂</var><sub>k</sub> + <var>ε</var><sub>Adam</sub>).
-        </div>
-        <p>Верхняя граница для <var>ρ</var> в выражении PPO меняет стимул в целевой функции. Ограничение нормы действует на градиент. KL-порог измеряет изменение всего распределения действий и может завершить обработку rollout раньше. Это три разных сигнала, которые можно отследить при разборе нестабильного прогона. <a href="https://arxiv.org/abs/1412.6980">Kingma и Ba · Adam</a> · <a href="../T3/legacy/training/walk-these-ways.patch">Порог KL и learning rate в патче</a></p>
+        <h3>Почему серия PPO не дала ускорения</h3>
+        <p>Мы запустили матрицу из 31 прогона PPO на RTX 3060 владельца: 12 вариантов с одним изменённым гиперпараметром и 9 вариантов с другой формой награды, плюс продолжения. Отбор шёл в нативном MuJoCo, а не по учебным кривым Isaac. Результат — ни одна политика не ускорилась относительно <code>v0</code>; все выжившие замедлились. Две системные причины:</p>
+        <ul>
+          <li><strong>Награда делает замедление выгодным.</strong> Штраф за боковой снос растёт со скоростью: чем быстрее идёт робот, тем дороже каждый сантиметр ухода. При фиксированных весах штрафов политика монотонно выигрывает, снижая скорость. Это свойство формы награды, а не баг реализации.</li>
+          <li><strong>KL early-stop обрывает обучение.</strong> Гейт target KL срабатывал на 4–5 обновлении из 10 у 27 прогонов из 31. Политика не успевала закрепить начатые изменения, а жёсткий reference KL ограничивал суммарный уход от <code>v0</code>.</li>
+        </ul>
+        <p>Вывод: пока награда содержит конкурирующие члены «скорость против сноса», перебор гиперпараметров ищет компромисс, а не решение. Нужен другой источник обучающего сигнала. <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 13</a> · <a href="../T3/legacy/train_matrix_knobs.sh">Рецепты K</a> · <a href="../T3/legacy/train_matrix_design.sh">Рецепты D</a></p>
 
-        <h3>Как из траектории получить скорость, курс и снос</h3>
-        <p>Обозначим через <var>u</var> единичный вектор направления на старте, через <var>b</var><sub>t</sub> горизонтальную проекцию направления корпуса, через <var>v</var><sub>xy</sub> скорость корпуса в мировых координатах. Знак ошибки курса определяется двумерным векторным произведением, а скалярное произведение задаёт косинус угла с учётом масштаба проекции. При движении строго по оси собственного корпуса с модулем 0,6 м/с и развороте на 30° продольная скорость по линии старта составит 0,6·cos(30°) ≈ 0,520 м/с. Боковая компонента составит 0,300 м/с. Скорость корпуса и скорость продвижения совпадают при движении вдоль линии.</p>
-        <div class="formula">
-          <var>e</var><sub>ψ,t</sub> = atan2(<var>u</var><sub>x</sub><var>b</var><sub>y,t</sub> − <var>u</var><sub>y</sub><var>b</var><sub>x,t</sub>, <var>u</var>·<var>b</var><sub>t</sub>)<br>
-          <var>v</var><sub>∥,t</sub> = <var>u</var>·<var>v</var><sub>xy,t</sub> &nbsp;·&nbsp;
-          RMSE<sub>v</sub> = √mean((<var>v</var><sub>∥,t</sub> − <var>v</var><sub>cmd,t</sub>)²).
-        </div>
-        <p>В исходной функции награды трекинг скорости вычисляется по двум горизонтальным компонентам <strong>в координатах корпуса</strong>. При команде <var>v</var><sub>cmd</sub> = (0,6; 0) м/с и фактической скорости корпуса (0,4; 0) м/с этот член до умножения на вес и шаг времени равен exp(−0,04/0,25) ≈ 0,852. RMSE выше использует проекцию на начальную ось трассы и логируется отдельно.</p>
-        <div class="formula"><var>r</var><sub>track</sub> = exp(−‖<var>v</var><sub>body,xy</sub> − <var>v</var><sub>cmd,xy</sub>‖<sub>2</sub>² / 0,25).</div>
-        <p>В MuJoCo для каждого успешного эпизода сохраняем максимальный абсолютный снос до пересечения отметки, а затем сравниваем медиану и максимум этих пиков. Скорость прохождения можно оценить через 3 м / <var>T</var>, где <var>T</var> — секунды зачёта. Ошибку RMSE скорости по кадрам нельзя восстановить из одного времени. Например, сносы 0,20 м влево и 0,20 м вправо дают среднее со знаком 0 и абсолютный пик 0,20 м.</p>
-        <div class="formula">
-          <var>B</var><sub>i</sub> = max<sub>t</sub>|<var>e</var><sub>y,t,i</sub>| &nbsp;·&nbsp; медианный пик = median<sub>i</sub>(<var>B</var><sub>i</sub>) &nbsp;·&nbsp; худший пик = max<sub>i</sub>(<var>B</var><sub>i</sub>)<br>
-          <var>p̂</var><sub>success</sub> = <var>N</var><sub>success</sub> / <var>N</var><sub>all</sub>.
-        </div>
-        <p>Короткие упавшие эпизоды могли бы выглядеть ровными, поэтому сначала сравниваем число успешных проходов. В Isaac Gym для чекпойнтов с успешным стартовым эталоном действует допуск <var>T</var><sub>med</sub> ≤ 1,10·<var>T</var><sub>med,0</sub>. При исходной медиане 6,0 с порог равен 6,6 с. Среди допустимых кандидатов повышаем число успехов, затем снижаем медианный пик, затем время. В MuJoCo у команды свой порог 9 с и ориентир 10/10. Это разные проверки. <a href="../T3/legacy/training/walk-these-ways.patch">Формулы сбора и отбора в Isaac</a> · <a href="../T3/straight_metrics.py">Метрики траектории MuJoCo</a></p>
+        <h3>Учитель и ученик</h3>
+        <ol>
+          <li><strong>Собираем данные.</strong> Учитель использует веса <code>v0</code> и настроенный контроллер. Датасет включает около 9 400 кадров из 20 траекторий. Примерно половина кадров взята из удачных демонстраций учителя, остальные — контрольные действия <code>v0</code>. При сборе использовались команды 0,1, 0,2, 0,4 и 0,6 м/с и профиль смены скорости.</li>
+          <li><strong>Подаём ученику историю с исходной командой судьи.</strong> В обучающей цели 12 нормированных действий учителя. Превращение в углы выполняет обычный код инференса после обучения.</li>
+          <li><strong>Обновляем только выбранные слои.</strong> Для B.R.U.T. меняются два последних слоя. Функция ошибки Huber штрафует несовпадение с записанным действием и слабее реагирует на крупные ошибки, чем квадрат. Остальные слои и адаптация заморожены.</li>
+        </ol>
+        <p>Здесь есть готовый ответ для каждого записанного кадра. Этим дистилляция отличается от PPO, где действие оценивается по последствиям в среде. <a href="../T3/training/README.md#данные-в-пакете">Состав датасета</a> · <a href="../T3/training/collect.py">Код сбора</a></p>
+        <p>Ночь 1 (<code>T3/training/run_night1.sh</code>, прогон <code>t3-night1-20261201T002630Z</code>, коммит <code>f47af43</code>) обучила 10 вариантов ученика: разные функции потерь, балансировки по скорости и эпизодам, якорные реплеи — и два принципиально разных способа ограничить изменение сети, которые и стали лидерами.</p>
 
-        <h3>Ограничения при дообучении</h3>
-        <p class="lede">Ночная очередь уже поддерживает KL к стартовой политике и плавное включение штрафа. Residual RL и подбор параметров входят в план следующих проверок.</p>
-        <p><strong>KL к замороженной стартовой политике.</strong> Флаг <code>--reference-kl-weight</code> задаёт <var>β</var>, цену отклонения от распределения действий исходного чекпойнта <var>π</var><sub>ref</sub> на тех же историях. Высокий <var>β</var> может сдержать полезную адаптацию. В обычном <code>--target-kl</code> эталоном служит политика, собравшая текущий rollout. При регуляризации <var>π</var><sub>ref</sub> фиксирована на весь прогон. В обоих осторожных продолжениях <var>β</var>=0,02. <a href="../T3/legacy/training/walk-these-ways.patch">KL в функции потерь</a></p>
-        <div class="formula"><var>J</var><sub>anchor</sub> = <var>J</var> + <var>β</var> · mean<sub>h</sub>[<var>D</var><sub>KL</sub>(<var>π</var><sub>ref</sub>(·|<var>h</var>) ‖ <var>π</var><sub>θ</sub>(·|<var>h</var>))].</div>
-        <p><strong>Residual RL.</strong> За базовое действие берём среднее замороженной модели <var>a</var><sub>base</sub>. Дополнительная обучаемая сеть <var>f</var><sub>θ</sub> выдаёт поправку. Нулевая инициализация её последнего слоя воспроизводит базовое действие в начале опыта. Функция <var>tanh</var> ограничивает поправку по каждой координате. При <var>α</var>=0,10 её верхняя граница для <code>thigh</code> до контроллера равна 0,025 рад, примерно 1,43°. Это пример масштаба, который ещё нужно проверить. Итоговое действие проходит штатное преобразование в углы и проверку Safety Block. <a href="https://arxiv.org/abs/1812.03201">Johannink и др. · Residual Reinforcement Learning</a></p>
-        <div class="formula"><var>a</var> = clip(<var>a</var><sub>base</sub> + <var>α</var> · tanh(<var>f</var><sub>θ</sub>(<var>h</var>)), −10, 10).</div>
-        <p><strong>Curriculum и подбор параметров.</strong> Флаг <code>--straightness-ramp</code> поднимает вес штрафа от нуля до заданного <code>--straightness-weight</code> за <var>K</var> итераций. В формуле ниже целевой вес равен 0,5, а на середине шкалы он равен 0,25. В ночной ветке <code>gentle-curriculum</code> целевой вес был 0,25 при <var>K</var>=200. Для подбора <var>w</var>, <var>η</var> и <var>β</var> в Optuna сначала нужно проверить, предсказывают ли ранние метрики результат в MuJoCo. <a href="https://icml.cc/2009/papers/119.pdf">Bengio и др. · Curriculum Learning</a> · <a href="https://arxiv.org/abs/1907.10902">Akiba и др. · Optuna</a> · <a href="#next">План pilot v2</a></p>
-        <div class="formula"><var>w</var><sub>k</sub> = 0,5 · min(1, <var>k</var> / <var>K</var>), &nbsp; <var>K</var> &gt; 0.</div>
+        <h3>Ridge head refit простыми словами</h3>
+        <p>Вариант <code>v6-ridge-1</code> вообще не трогает нейросеть градиентами. Представьте сеть как фабрику признаков: нижние слои превращают сырые наблюдения в осмысленное внутреннее описание состояния, а последний слой — линейная «голова» — переводит это описание в 12 целей суставов. В head refit (он же linear probing) фабрика полностью заморожена и продолжает придумывать те же признаки, что и у <code>v0</code>; перекалибровывается только голова. Математически это ridge-регрессия: подбираем новые веса последнего слоя так, чтобы его выходы совпадали с действиями учителя на записанных активациях предпоследнего слоя, плюс регуляризация λ = 0,1, которая тянет решение к исходным весам <code>v0</code>. У такой задачи есть решение в закрытой форме — один проход линейной алгебры, без эпох и learning rate. Отсюда имя: <code>ridge-1</code>, один проход.</p>
+        <p>Вариант <code>v6-last-two-8</code> чуть смелее: градиентный fine-tune двух последних слоёв (<code>body_2</code> + <code>body_3</code>) с Huber loss, устойчивой к выбросам, за 8 эпох. Всё остальное тоже заморожено. На отложенных кадрах оба лидера примерно вдвое точнее <code>v0</code> воспроизводят действия учителя (RMSE 0,0546 и 0,0615 против 0,1056), а на confirm-скрине трёх holdout-сценариев их meanRMSE скорости — 0,0363 и 0,0444 против 0,0862 у <code>v0</code>. <a href="../T3/training/README.md">Пайплайн дистилляции</a> · <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 14</a></p>
+
+        <h3>Двойная коррекция и подбор boost</h3>
+        <p>Первая проверка финалистов вскрыла ловушку: веса уже выучили компенсацию недобора, а контроллер добавляет поверх ещё боевые 0,24 м/с. Получается <strong>двойная коррекция</strong> — на команде 0,6 м/с <code>ridge</code> разгоняется до 0,715 м/с. Перехлёст вместо недобора. Поэтому для дистиллятов boost пришлось подбирать заново свипом 0,06/0,10/0,14/0,18 м/с (ramp 0,65 с):</p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="distill-sweep">
+          <table class="metrics">
+            <caption id="distill-sweep">Свип boost · нативный MuJoCo, команда 0,6 м/с, время до 3 м</caption>
+            <thead><tr><th scope="col">Boost, м/с</th><th scope="col"><code>ridge</code> RMSE</th><th scope="col"><code>ridge</code> время</th><th scope="col"><code>last-two</code> RMSE</th><th scope="col"><code>last-two</code> время</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">0,06</th><td><strong>0,0121</strong></td><td>5,10 с</td><td>0,0246</td><td>5,21 с</td></tr>
+              <tr><th scope="row">0,10</th><td>0,0193</td><td>4,85 с</td><td><strong>0,0047</strong></td><td>4,97 с</td></tr>
+              <tr><th scope="row">0,14</th><td>0,0477</td><td>4,64 с</td><td>0,0301</td><td>4,76 с</td></tr>
+              <tr><th scope="row">0,18</th><td>0,0753</td><td>4,45 с</td><td>0,0553</td><td>4,58 с</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Оптимум по RMSE: <code>ridge</code> — boost 0,06, <code>last-two</code> — boost 0,10. Боковой bias 0,06, подобранный под снос <code>v0</code>, дистиллятам вредит: их собственный снос уже мал, и поправка раздувает его обратно. Финальный bias у обоих — ноль. Попутно исправлен баг стенда: <code>T3/stress_native.py</code> при <code>--tuning validated</code> затирал env-переменные тюнинга, теперь окружение уважается. <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 15</a></p>
+
+        <h3>Финальный confirm и чемпион</h3>
+        <p>Решающая серия — три holdout-сценария, не участвовавших ни в обучении, ни в свипе: low-friction (трение 0,57, пауза 2,6 с), short-stand (0,68, 1,64 с), high-friction (0,91, 3,06 с). На каждый — команды 0,1–0,6 м/с и профиль смены скорости, 21 прогон на политику, 63 всего. Нативный MuJoCo 3.3.7, симулятор revision <code>3473f086</code>, Safety Block T2 в цикле, IMU 2,4 у всех. Падений 0, safety-отклонений 0.</p>
+        <div class="table" tabindex="0" role="region" aria-labelledby="distill-confirm">
+          <table class="metrics">
+            <caption id="distill-confirm">Финальный confirm · 3 holdout-сценария × 7 прогонов на политику, 1 декабря 2026</caption>
+            <thead><tr><th scope="col">Метрика</th><th scope="col"><code>v0</code> (boost 0,24 / bias 0,06)</th><th scope="col"><code>v6-ridge-1</code> (0,06 / 0)</th><th scope="col"><code>v6-last-two-8</code> (0,10 / 0)</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">MeanRMSE фиксированных команд, м/с</th><td>0,0607</td><td><strong>0,0275</strong></td><td>0,0307</td></tr>
+              <tr><th scope="row">Время 3 м на 0,6 м/с</th><td>5,45–5,58 с</td><td>5,21–5,31 с</td><td><strong>5,14–5,24 с</strong></td></tr>
+              <tr><th scope="row">Пиковый снос в профиле</th><td>0,288–0,312 м</td><td>0,096–0,106 м</td><td>0,102–0,106 м</td></tr>
+              <tr><th scope="row">Худший fixed-снос (0,1 м/с)</th><td>0,742 м</td><td>0,622 м</td><td><strong>0,453 м</strong></td></tr>
+              <tr><th scope="row">Изменение сноса на 0,6 м/с относительно v0</th><td>—</td><td>+22,42…+51,88 мм</td><td>+5,16 мм на low-friction, −19,39 мм на short-stand, −14,92 мм на high-friction</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Контрольная прямая на 0,6 м/с, каждый со своей проверенной конфигурацией: сток 6,48 с, <code>v0</code> 5,39 с, <code>ridge</code> 5,18 с, <code>last-two</code> 5,08 с. <strong>Чемпион — B.R.U.T. (<code>v6-last-two-8</code>)</strong>: он чуть уступает <code>ridge</code> в среднем RMSE, но выигрывает худший снос (0,453 против 0,622 м) и быстрее проходит 3 м. Для зачёта на незнакомом полу минимум худшего случая важнее средней точности. На полу с низким трением снос чемпиона вырос с 10,02 до 15,18 мм относительно <code>v0</code>. При торможении 0,6→0,2 в профиле (phase 4) RMSE чемпиона выше, чем у <code>v0</code> на 0,0055–0,0078 м/с; знак остаточного сноса на скрытом стенде может отличаться от публичного; формальный гейт парных регрессий 1e-6 непроходим для быстрых политик, поэтому критерий отбора смещён на время + снос + RMSE при нулевых падениях. <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 16</a> · <a href="../T3/MODELS.md">Карточки моделей</a></p>
+
+        <h3>Какие настройки получает B.R.U.T.</h3>
+        <p>Главный Dockerfile проверяет SHA-256 весов и для B.R.U.T. записывает в <code>settings.sh</code> усиление курса 2,4, прибавку 0,10 м/с, время разгона 0,65 с и боковую поправку 0. <code>entrypoint.sh</code> загружает этот файл перед запуском T3. Эталон <code>v0</code> собирается командой <code>bash T3/build_final.sh v0</code> со своими настройками. <a href="../Dockerfile">Выбор варианта и settings.sh</a> · <a href="../entrypoint.sh">Точка входа</a> · <a href="#evaluate">Сборка и публичный прогон</a></p>
       </section>
 
       <section id="learn" aria-labelledby="learn-title">
-        <h2 id="learn-title">Обучение на RTX</h2>
-        <p class="lede">Обучение идёт в Isaac Gym на Linux x86‑64 с NVIDIA. Экспортированные веса можно независимо проверить в MuJoCo на Mac или Linux.</p>
+        <h2 id="learn-title">Обучение модели</h2>
+        <p class="lede">Текущий тренер учит последние слои сети повторять суставные действия из записанных демонстраций. Для обучения нужны NumPy и PyTorch. Записывать данные заново для первого запуска не требуется, датасет лежит в репозитории.</p>
+        <ol>
+          <li><a href="../T3/training/collect.py"><code>collect.py</code></a> записывает истории наблюдений и действия учителя из MuJoCo.</li>
+          <li><a href="../T3/training/train.py"><code>train.py</code></a> делит данные по эпизодам и обучает выбранные слои. Вариант <code>last-two</code> обновляет два последних слоя.</li>
+          <li><a href="../T3/training/screen.py"><code>screen.py</code></a> сравнивает модели в самостоятельных заездах. Ошибка копирования действий на отложенных данных помогает диагностике. Для выбора весов смотрим также на падения, снос и ошибку скорости.</li>
+        </ol>
+        <figure class="terminal">
+          <figcaption id="train-caption">Из корня проекта · список конфигураций и короткая диагностика на CPU</figcaption>
+          <pre tabindex="0" role="region" aria-labelledby="train-caption"><code>bash T3/training/run.sh --list
+bash T3/training/run.sh --experiment last-two --epochs 2 --device cpu</code></pre>
+        </figure>
+        <p>Если PyTorch установлен в другом окружении, задайте <code>T3_GPT_PYTHON</code> с путём к его Python. Короткий запуск создаёт новый эксперимент, а опубликованный B.R.U.T. обучался восемь эпох. Для точного повтора исходного запуска есть отдельные требования к хешам тренера и данных. <a href="../T3/training/README.md">Инструкция дистилляции</a> · <a href="../T3/training/results/t3-night1-20261201T002630Z/PROOF.md">Происхождение весов</a></p>
+
+        <details class="disclosure">
+        <summary>Архив · обучение PPO в Isaac Gym на RTX</summary>
+        <p>Этот процесс относится к экспериментам с родительской политикой. Для их воспроизведения использовался Isaac Gym на Linux x86‑64 с NVIDIA. Экспортированные веса проверяли в MuJoCo.</p>
         <h3>Подготовленный WSL</h3>
         <p>Откройте Ubuntu и перейдите в существующий рабочий каталог. Во время обучения тренер держит блокировку общего кэша. Журналы и графики можно читать из другой вкладки.</p>
         <figure class="terminal"><figcaption>Проверить рабочую копию и GPU в Ubuntu</figcaption><pre tabindex="0"><code>cd ~/Robohack
@@ -493,10 +1130,66 @@ cat "$run/wandb_status.json"</code></pre></figure>
         <p>Дождитесь первых строк метрик. <code>training.log</code> хранит весь вывод, <code>metrics.jsonl</code> — по строке на итерацию, <code>validation.jsonl</code> — результаты отдельных проверок. Смотрите на номер итерации, время сбора и обновления, <code>forward_velocity_rmse_mps</code>, <code>course_forward_velocity_rmse_mps</code>, <code>lateral_offset_mae_m</code>, <code>lateral_offset_max_abs_m</code>, <code>heading_error_mae_deg</code>, <code>ppo_kl</code> и <code>ppo_kl_stopped</code>. Ошибка скорости — разница между целью и фактической скоростью. Вторая RMSE относится к проекции вдоль исходной оси, первая — к продольной скорости в системе корпуса. Средняя награда и максимум сноса за rollout выводятся для шага обучения и помогают понять динамику внутри одной ветки.</p>
         <p>При онлайн-запуске <code>T3 W&amp;B: Live run</code> и <code>effective_mode</code> в <code>wandb_status.json</code> показывают, что реально запустилось. Если графики не появляются, проверьте адрес API, команду, проект и режим. При сбое онлайна тренер пытается открыть офлайн-прогон и пишет локальные JSONL даже без W&amp;B. Строка <code>Participant weights:</code> подтверждает экспорт одной ветки. Завершение обычного A/B отмечает <code>Both runs exported</code>. У ночной очереди итоговая строка <code>Night queue finished</code> содержит число экспортированных продолжений.</p>
         <p>Оцените длительность по нескольким устойчивым итерациям после старта и добавьте время валидаций, записи и экспорта. Оценка по первым шагам и по времени одной ветки приблизительная. Хронометраж <code>s/iter</code> показывает реальное время компьютера, а 12 и 90 с в проверках — время симуляции. <a href="../T3/legacy/TRAINING.md">Варианты коротких и ночных запусков</a></p>
+        </details>
+      </section>
+
+      <section id="formulas" aria-labelledby="formulas-title">
+        <h2 id="formulas-title">Формулы улучшений</h2>
+        <p class="lede">Чтобы менять обучение осмысленно, полезно знать, чем управляет каждый коэффициент и какую метрику смотреть после изменения.</p>
+
+        <h3>От преимущества к шагу Adam</h3>
+        <p>Введём маску <var>m</var><sub>t</sub> = 1 − <var>done</var><sub>t</sub>. Она обрывает вклад следующего состояния на границе эпизода. Для прерываний по лимиту времени PPO отдельно добавляет поправку к награде. Здесь <var>r</var>′ означает награду после такой обработки, <var>A</var> — сырое преимущество GAE, а <var>Â</var> — то, что получает формула PPO после нормализации на собранном rollout.</p>
+        <div class="formula">
+          <var>δ</var><sub>t</sub> = <var>r</var>′<sub>t</sub> + <var>γm</var><sub>t</sub><var>V</var><sub>t+1</sub> − <var>V</var><sub>t</sub><br>
+          <var>A</var><sub>t</sub> = <var>δ</var><sub>t</sub> + <var>γλm</var><sub>t</sub><var>A</var><sub>t+1</sub> &nbsp;·&nbsp; <var>R</var><sub>t</sub> = <var>A</var><sub>t</sub> + <var>V</var><sub>t</sub><br>
+          <var>Â</var><sub>t</sub> = (<var>A</var><sub>t</sub> − mean(<var>A</var>)) / (std(<var>A</var>) + 10<sup>−8</sup>).
+        </div>
+        <p>Критик учится предсказывать цель <var>R</var><sub>t</sub>. Код сравнивает две квадратичные ошибки, с текущим прогнозом <var>V</var> и с прогнозом <var>V</var><sub>clip</sub>, ограниченным около значения из rollout. Берётся большая ошибка. PPO минимизирует <var>J</var>, поэтому цель актора <var>L</var><sub>clip</sub> из предыдущего раздела входит со знаком минус. В журнале этому слагаемому соответствует <code>surrogate_loss</code>.</p>
+        <div class="formula">
+          <var>V</var><sub>clip</sub> = <var>V</var><sub>old</sub> + clip(<var>V</var> − <var>V</var><sub>old</sub>, −0,2, 0,2)<br>
+          <var>L</var><sub>V</sub> = mean[max((<var>V</var> − <var>R</var>)², (<var>V</var><sub>clip</sub> − <var>R</var>)²)]<br>
+          <var>J</var> = −<var>L</var><sub>clip</sub> + <var>L</var><sub>V</sub> − 0,01 · mean(<var>H</var>(<var>π</var>)).
+        </div>
+        <p>Для независимых нормальных действий <var>H</var>(<var>π</var>) = ∑<sub>j</sub> ln(<var>σ</var><sub>j</sub>√(2πe)). Этот член поощряет исследование через разброс <var>σ</var>, который обучается для каждой из 12 координат. Среднее действия зависит от тела актора и модуля адаптации, поэтому оба получают градиент от PPO. Отдельный шаг Adam обновляет модуль адаптации по MSE между его выходом и привилегированными признаками. Его <code>adaptation_test_loss</code> считается на отложенной части того же мини-батча. Проверка походки использует отдельные среды Isaac Gym. <a href="https://github.com/Improbable-AI/walk-these-ways/blob/0e7236bdc81ce855cbe3d70345a7899452bdeb1c/go1_gym_learn/ppo_cse/ppo.py#L120-L169">Функции потерь в исходном PPO</a> · <a href="https://github.com/Improbable-AI/walk-these-ways/blob/0e7236bdc81ce855cbe3d70345a7899452bdeb1c/go1_gym_learn/ppo_cse/rollout_storage.py#L65-L85">Нормализация advantage</a></p>
+        <p>Перед основным шагом Adam масштабируется общий градиент <var>g</var>, если его норма превышает 1. Например, градиент с нормой 2,5 умножается примерно на 0,4. Сам Adam сглаживает градиенты и их квадраты, корректирует начальное смещение этих оценок и делит первую оценку на корень из второй. Ниже <var>k</var> — номер шага оптимизатора, <var>m̂</var> и <var>v̂</var> — оценки с поправкой на начальное смещение. В A/B базовый learning rate <var>η</var> равен 5·10<sup>−5</sup> на всём прогоне, а для отдельного шага адаптации равен 10<sup>−4</sup>. У второго шага в текущем коде нет отдельного ограничения нормы.</p>
+        <div class="formula">
+          <var>g</var><sub>clip</sub> ≈ <var>g</var> · min(1, 1 / ‖<var>g</var>‖<sub>2</sub>) для ‖<var>g</var>‖<sub>2</sub> &gt; 0<br>
+          <var>m</var><sub>k</sub> = 0,9<var>m</var><sub>k−1</sub> + 0,1 <var>g</var><sub>clip</sub> &nbsp;·&nbsp;
+          <var>v</var><sub>k</sub> = 0,999<var>v</var><sub>k−1</sub> + 0,001 <var>g</var><sub>clip</sub>²<br>
+          <var>m̂</var><sub>k</sub> = <var>m</var><sub>k</sub>/(1 − 0,9<sup>k</sup>) &nbsp;·&nbsp;
+          <var>v̂</var><sub>k</sub> = <var>v</var><sub>k</sub>/(1 − 0,999<sup>k</sup>)<br>
+          <var>θ</var><sub>k+1</sub> = <var>θ</var><sub>k</sub> − <var>η</var> · <var>m̂</var><sub>k</sub> / (√<var>v̂</var><sub>k</sub> + <var>ε</var><sub>Adam</sub>).
+        </div>
+        <p>Верхняя граница для <var>ρ</var> в выражении PPO меняет стимул в целевой функции. Ограничение нормы действует на градиент. KL-порог измеряет изменение всего распределения действий и может завершить обработку rollout раньше. Это три разных сигнала, которые можно отследить при разборе нестабильного прогона. <a href="https://arxiv.org/abs/1412.6980">Kingma и Ba · Adam</a> · <a href="../T3/legacy/training/walk-these-ways.patch">Порог KL и learning rate в патче</a></p>
+
+        <h3>Как из траектории получить скорость, курс и снос</h3>
+        <p>Обозначим через <var>u</var> единичный вектор направления на старте, через <var>b</var><sub>t</sub> горизонтальную проекцию направления корпуса, через <var>v</var><sub>xy</sub> скорость корпуса в мировых координатах. Знак ошибки курса определяется двумерным векторным произведением, а скалярное произведение задаёт косинус угла с учётом масштаба проекции. При движении строго по оси собственного корпуса с модулем 0,6 м/с и развороте на 30° продольная скорость по линии старта составит 0,6·cos(30°) ≈ 0,520 м/с. Боковая компонента составит 0,300 м/с. Скорость корпуса и скорость продвижения совпадают при движении вдоль линии.</p>
+        <div class="formula">
+          <var>e</var><sub>ψ,t</sub> = atan2(<var>u</var><sub>x</sub><var>b</var><sub>y,t</sub> − <var>u</var><sub>y</sub><var>b</var><sub>x,t</sub>, <var>u</var>·<var>b</var><sub>t</sub>)<br>
+          <var>v</var><sub>∥,t</sub> = <var>u</var>·<var>v</var><sub>xy,t</sub> &nbsp;·&nbsp;
+          RMSE<sub>v</sub> = √mean((<var>v</var><sub>∥,t</sub> − <var>v</var><sub>cmd,t</sub>)²).
+        </div>
+        <p>В исходной функции награды трекинг скорости вычисляется по двум горизонтальным компонентам <strong>в координатах корпуса</strong>. При команде <var>v</var><sub>cmd</sub> = (0,6; 0) м/с и фактической скорости корпуса (0,4; 0) м/с этот член до умножения на вес и шаг времени равен exp(−0,04/0,25) ≈ 0,852. RMSE выше использует проекцию на начальную ось трассы и логируется отдельно.</p>
+        <div class="formula"><var>r</var><sub>track</sub> = exp(−‖<var>v</var><sub>body,xy</sub> − <var>v</var><sub>cmd,xy</sub>‖<sub>2</sub>² / 0,25).</div>
+        <p>В MuJoCo для каждого успешного эпизода сохраняем максимальный абсолютный снос до пересечения отметки, а затем сравниваем медиану и максимум этих пиков. Скорость прохождения можно оценить через 3 м / <var>T</var>, где <var>T</var> — секунды зачёта. Ошибку RMSE скорости по кадрам нельзя восстановить из одного времени. Например, сносы 0,20 м влево и 0,20 м вправо дают среднее со знаком 0 и абсолютный пик 0,20 м.</p>
+        <div class="formula">
+          <var>B</var><sub>i</sub> = max<sub>t</sub>|<var>e</var><sub>y,t,i</sub>| &nbsp;·&nbsp; медианный пик = median<sub>i</sub>(<var>B</var><sub>i</sub>) &nbsp;·&nbsp; худший пик = max<sub>i</sub>(<var>B</var><sub>i</sub>)<br>
+          <var>p̂</var><sub>success</sub> = <var>N</var><sub>success</sub> / <var>N</var><sub>all</sub>.
+        </div>
+        <p>Короткие упавшие эпизоды могли бы выглядеть ровными, поэтому сначала сравниваем число успешных проходов. В Isaac Gym для чекпойнтов с успешным стартовым эталоном действует допуск <var>T</var><sub>med</sub> ≤ 1,10·<var>T</var><sub>med,0</sub>. При исходной медиане 6,0 с порог равен 6,6 с. Среди допустимых кандидатов повышаем число успехов, затем снижаем медианный пик, затем время. В MuJoCo у команды свой порог 9 с и ориентир 10/10. Это разные проверки. <a href="../T3/legacy/training/walk-these-ways.patch">Формулы сбора и отбора в Isaac</a> · <a href="../T3/straight_metrics.py">Метрики траектории MuJoCo</a></p>
+
+        <h3>Ограничения при дообучении</h3>
+        <p class="lede">Ночная очередь уже поддерживает KL к стартовой политике и плавное включение штрафа. Residual RL и подбор параметров входят в план следующих проверок.</p>
+        <p><strong>KL к замороженной стартовой политике.</strong> Флаг <code>--reference-kl-weight</code> задаёт <var>β</var>, цену отклонения от распределения действий исходного чекпойнта <var>π</var><sub>ref</sub> на тех же историях. Высокий <var>β</var> может сдержать полезную адаптацию. В обычном <code>--target-kl</code> эталоном служит политика, собравшая текущий rollout. При регуляризации <var>π</var><sub>ref</sub> фиксирована на весь прогон. В обоих осторожных продолжениях <var>β</var>=0,02. <a href="../T3/legacy/training/walk-these-ways.patch">KL в функции потерь</a></p>
+        <div class="formula"><var>J</var><sub>anchor</sub> = <var>J</var> + <var>β</var> · mean<sub>h</sub>[<var>D</var><sub>KL</sub>(<var>π</var><sub>ref</sub>(·|<var>h</var>) ‖ <var>π</var><sub>θ</sub>(·|<var>h</var>))].</div>
+        <p><strong>Residual RL.</strong> За базовое действие берём среднее замороженной модели <var>a</var><sub>base</sub>. Дополнительная обучаемая сеть <var>f</var><sub>θ</sub> выдаёт поправку. Нулевая инициализация её последнего слоя воспроизводит базовое действие в начале опыта. Функция <var>tanh</var> ограничивает поправку по каждой координате. При <var>α</var>=0,10 её верхняя граница для <code>thigh</code> до контроллера равна 0,025 рад, примерно 1,43°. Это пример масштаба, который ещё нужно проверить. Итоговое действие проходит штатное преобразование в углы и проверку Safety Block. <a href="https://arxiv.org/abs/1812.03201">Johannink и др. · Residual Reinforcement Learning</a></p>
+        <div class="formula"><var>a</var> = clip(<var>a</var><sub>base</sub> + <var>α</var> · tanh(<var>f</var><sub>θ</sub>(<var>h</var>)), −10, 10).</div>
+        <p><strong>Curriculum и подбор параметров.</strong> Флаг <code>--straightness-ramp</code> поднимает вес штрафа от нуля до заданного <code>--straightness-weight</code> за <var>K</var> итераций. В формуле ниже целевой вес равен 0,5, а на середине шкалы он равен 0,25. В ночной ветке <code>gentle-curriculum</code> целевой вес был 0,25 при <var>K</var>=200. Для подбора <var>w</var>, <var>η</var> и <var>β</var> в Optuna сначала нужно проверить, предсказывают ли ранние метрики результат в MuJoCo. <a href="https://icml.cc/2009/papers/119.pdf">Bengio и др. · Curriculum Learning</a> · <a href="https://arxiv.org/abs/1907.10902">Akiba и др. · Optuna</a> · <a href="#next">Итог pilot v2</a></p>
+        <div class="formula"><var>w</var><sub>k</sub> = 0,5 · min(1, <var>k</var> / <var>K</var>), &nbsp; <var>K</var> &gt; 0.</div>
       </section>
 
       <section id="transfer" aria-labelledby="transfer-title">
-        <h2 id="transfer-title">Перенос эксперимента на Mac</h2>
+        <h2 id="transfer-title">Архив PPO · перенос эксперимента на Mac</h2>
         <p class="lede">Подготовьте один ZIP со всей группой. Для локальной проверки и подтверждения обучения нужна история эксперимента от исходного до выбранного чекпойнта.</p>
         <h3>Что сохранится в архиве</h3>
         <div class="table">
@@ -534,93 +1227,10 @@ find "$incoming" -name trained-checkpoints.sha256 -print</code></pre></figure>
         <p>Перед сборкой откройте <code>validation-summary.json</code> каждой ветки. При <code>selected_iteration: 0</code> отбор оставил исходную политику. Отдельно сохранённый тренировочный чекпойнт может быть полезен для исследования, а маркировка <code>self_trained_rl=true</code> требует кандидата с действительно изменившимися весами и материалов обучения. <a href="../T3/legacy/README.md#сборка-образов-ppo">Проверки сборщика</a> · <a href="../T3/checkpoints/README.md">Происхождение стоковых весов</a></p>
       </section>
 
-      <section id="evaluate" aria-labelledby="evaluate-title">
-        <h2 id="evaluate-title">Проверка в MuJoCo</h2>
-        <p class="lede">Запустите локально сток и дообученные варианты с одной командой 0,6 м/с. На каждый эпизод создаётся новая пара контейнеров.</p>
-        <h3>Поднять Docker и выбрать Simulator</h3>
-        <p>На Linux с Docker выполняйте команды из корня проекта. На Mac пример использует существующий профиль Lima <code>robohack</code> с Docker и поддержкой <code>linux/amd64</code>. На Apple Silicon проверьте, что профиль умеет запускать образы x86‑64. Откройте папку проекта на хосте, затем войдите в профиль с той же рабочей папкой.</p>
-        <figure class="terminal"><figcaption>macOS · войти в Lima</figcaption><pre tabindex="0"><code>cd ~/code/Robohack
-limactl start robohack
-limactl shell --workdir "$PWD" robohack sg docker -c bash</code></pre></figure>
-        <p>Для серий понадобятся Python 3.10+, Docker Engine, Buildx, Compose и публичный <code>run_local.py</code>. Если в <code>output/simulator/</code> уже распакован каталог организаторов, пропустите скачивание исходников. На Mac следующий блок для исходников выполняйте в терминале macOS, поскольку профиль Lima может монтировать репозиторий только для чтения. На Linux используйте обычный терминал.</p>
-        <figure class="terminal"><figcaption>Хост macOS или Linux · получить исходники Simulator</figcaption><pre tabindex="0"><code>sim_revision=3473f086fd8a111592b4b9d822500c79f20c811a
-sim_dir="$PWD/output/simulator/go1-simulator-public-$sim_revision"
-if [ ! -f "$sim_dir/run_local.py" ]; then
-  mkdir -p "$PWD/output/simulator"
-  git init "$sim_dir"
-  git -C "$sim_dir" fetch --depth 1 https://github.com/Urika000/go1-simulator-public.git "$sim_revision" &amp;&amp; \
-    git -C "$sim_dir" checkout --detach FETCH_HEAD
-fi</code></pre></figure>
-        <figure class="terminal"><figcaption>В Lima или на Linux · скачать образ Simulator</figcaption><pre tabindex="0"><code>docker version
-docker buildx version
-docker compose version
-python3 --version
-sim_dir="$PWD/output/simulator/go1-simulator-public-3473f086fd8a111592b4b9d822500c79f20c811a"
-sim_image=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
-docker pull --platform linux/amd64 "$sim_image"</code></pre></figure>
-        <p>Если уже есть собранный из той же публичной версии образ <code>robohack-t2-sim-source:local</code>, можно задать <code>sim_image=robohack-t2-sim-source:local</code> и пропустить скачивание. Все измерения одной серии сравнения делайте с одним тегом и одним запускателем. <a href="../T3/README.md">Локальный запуск T3</a> · <a href="https://github.com/Urika000/go1-simulator-public/tree/3473f086fd8a111592b4b9d822500c79f20c811a">Зафиксированные исходники Simulator</a></p>
-        <h3>Собрать сток и проверить допуск</h3>
-        <figure class="terminal"><figcaption>Из корня проекта · базовый образ, затем ping без сети</figcaption><pre tabindex="0"><code>docker buildx build --platform linux/amd64 --load --build-arg T3_VARIANT=stock -t go1-participant:t3 .
-docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' go1-participant:t3
-time docker run --rm --pull never --platform linux/amd64 --network none \
-  --cap-drop ALL --security-opt no-new-privileges \
-  --entrypoint /entrypoint.sh go1-participant:t3 ping</code></pre></figure>
-        <p>Ожидайте <code>linux/amd64 participant</code> и JSON с <code>protocol_version:"1.0"</code>, <code>supported_tasks:["T3","T4","T5"]</code>, <code>self_trained_rl:false</code>, <code>preferred_speed_mps:0.6</code>. Команда должна завершиться с кодом 0 за 10 с или быстрее. Протокол допуска T1 проверяет запуск без сети. В рабочем сценарии T3 контейнеры обмениваются данными по ROS 2 в локальной сети запуска. <a href="../README.md#сборка-и-проверка">Корневая проверка</a> · <a href="../entrypoint.sh">Режимы Participant</a></p>
-        <h3>Записать эпизод и посчитать метрики</h3>
-        <figure class="terminal"><figcaption>Один пробный эпизод · для зачётной серии замените 1 на 10</figcaption><pre tabindex="0"><code>trace_dir=$(mktemp -d /tmp/t3-stock.XXXXXX)
-printf 'Trace directory: %s\n' "$trace_dir"
-python3 -m T3.demo series "$sim_dir/run_local.py" \
-  --sim-image "$sim_image" --participant-image go1-participant:t3 \
-  --speed 0.6 --count 1 --output "$trace_dir"
-python3 -m T3.straight_metrics "$trace_dir" &gt; "$trace_dir/straight-metrics.json"</code></pre></figure>
-        <p><code>python3 -m T3.demo</code> находит модуль <code>T3.demo</code> по путям импорта Python и выполняет его как главную программу. Точки в имени обозначают путь пакета. Запускайте из корня Robohack. Вариант <code>python3 T3/demo.py</code> открывает файл по пути и тоже подходит для этого скрипта. Проверьте безопасным вызовом <code>python3 -m T3.demo series --help</code>. Такой же синтаксис использует тренер для <code>python3 -m T3.checkpoints.convert</code>.</p>
-        <p>Наблюдатель запускается внутри Simulator, где есть ROS 2, посылает скорость и пишет по JSON на эпизод. В <code>result</code> есть статус <code>success</code>, <code>fall</code> либо <code>timeout</code>, время, продвижение и сводка интервалов команд. В <code>frames</code> лежат отметка времени, XYZ корпуса, кватернион WXYZ и 12 углов в порядке Unitree. Дайте новому запуску свежий каталог: существующие файлы эпизодов защищены от перезаписи. Код возврата успешной записи серии отличается от числа успешных эпизодов, поэтому проверьте строки <code>N/M successful episodes</code> и JSON.</p>
-        <p><code>straight_metrics.py</code> интерполирует XY на границе прогрева, проецирует смещение после неё на начальную ось и считает пик <code>|снос|</code> до первого измеренного достижения 3 м. В сводке медиана пиков показывает типичный эпизод, худший пик — верхнее наблюдавшееся отклонение. RMSE сноса учитывает его накопление вдоль времени, а ошибка курса отражает ориентацию корпуса. <a href="../T3/demo.py">Режимы demo.py и схема JSON</a> · <a href="../T3/straight_metrics.py">Расчёт траектории</a></p>
-
-        <h3>Собрать выбранные веса</h3>
-        <p>Укажите конкретный <code>run-*</code>, где есть экспорт и подтверждение. Если взяли первую ветку, укажите путь через <code>straightness</code>, для контрольной — через <code>control</code>. Этот рецепт PPO относится к архивной ревизии. См. <a href="../T3/legacy/README.md">инструкцию по подготовке <code>ppo_repo</code></a>. Стоковый тег остаётся базой сравнения.</p>
-        <figure class="terminal"><figcaption>В Lima или на Linux · один вариант вручную</figcaption><pre tabindex="0"><code>run_dir='output/t3-training/received-DATE/straightness-BATCH/straightness/run-RUN'
-bash "$ppo_repo/T3/build_trained.sh" "$run_dir" go1-participant:t3-trained
-trained_trace_dir=$(mktemp -d /tmp/t3-trained.XXXXXX)
-printf 'Trace directory: %s\n' "$trained_trace_dir"
-python3 T3/demo.py series "$sim_dir/run_local.py" \
-  --sim-image "$sim_image" --participant-image go1-participant:t3-trained \
-  --speed 0.6 --count 10 --output "$trained_trace_dir"</code></pre></figure>
-        <p>Сборщик проверяет все требуемые файлы и суммы, структуру NPZ и изменение весов относительно исходного чекпойнта и стоковых тензоров. Он упаковывает заявленный <code>self_trained_rl:true</code> только после этих проверок. При отказе начните с <code>validation-summary.json</code> и целостности переданного <code>run-*</code>.</p>
-
-        <h3>Пакетная проверка A/B и стока</h3>
-        <p><code>evaluate_night.sh</code> также подходит для <code>straightness-*</code>. Он ищет эксперименты по <code>experiment.txt</code>; можно передать и отдельный <code>run-*</code>, и один или несколько родительских каталогов. Скрипт сам собирает кандидатов с уникальными тегами и запускает одинаковые серии. Вариант с <code>selected_iteration: 0</code> получает статус <code>initial_checkpoint_retained</code>.</p>
-        <figure class="terminal"><figcaption>В Lima или на Linux · обе ветки и исходные веса</figcaption><pre tabindex="0"><code>group='output/t3-training/received-DATE/straightness-BATCH'
-evaluation_root=$(mktemp -d /tmp/t3-evaluate.XXXXXX)
-evaluation="$evaluation_root/results"
-bash T3/legacy/evaluate_night.sh --ppo-checkout "$ppo_repo" "$group" \
-  --launcher "$sim_dir/run_local.py" --sim-image "$sim_image" \
-  --speed 0.6 --count 10 --rank-by cross-track \
-  --min-successes 10 --max-median-time 9.0 \
-  --baseline-image go1-participant:t3 --output "$evaluation"</code></pre></figure>
-        <p>Без флага ранжирования используется <code>--rank-by time</code>. Значение <code>cross-track</code> учитывает медианный пиковый снос после числа успехов. Явный <code>--output</code> должен указывать на ещё не существующий каталог. По умолчанию создаётся временное имя внутри <code>output/t3-training</code>. По умолчанию Simulator — <code>robohack-t2-sim-source:local</code>, поэтому при использовании скачанного registry-образа передайте его явно. Список параметров можно получить через <code>bash T3/legacy/evaluate_night.sh --help</code>.</p>
-        <p>Пути <code>/tmp/t3-*</code> доступны на запись даже при монтировании исходников только для чтения. После проверки скопируйте нужный каталог на Mac. В Linux можно оставить результаты в выбранной рабочей папке.</p>
-        <figure class="terminal"><figcaption>Из терминала macOS · скопировать папку результатов из Lima</figcaption><pre tabindex="0"><code>guest_results='/tmp/t3-evaluate.REPLACE_WITH_PRINTED_SUFFIX/results'
-mkdir -p output/t3-training
-host_results=$(mktemp -d output/t3-training/evaluation-from-lima.XXXXXX)
-limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
-        <p>Откройте <code>summary.json</code>, затем <code>candidate-*/build.log</code>, <code>demo.log</code> и <code>episodes</code>. <code>best_trained</code> — лучший обученный кандидат среди прошедших заданные фильтры. <code>best_trained_beating_baseline</code> дополнительно требует не меньше успехов, меньшую медиану пика и худший пик не выше стокового. Значение <code>null</code> означает, что такой кандидат не найден. Скрипт возвращает 0 при наличии <code>best_trained</code>. Если кандидаты отсутствуют, стоковые измерения всё равно остаются в сводке, когда серия стока прошла. <a href="../T3/legacy/evaluate_night.sh">Логика отбора и статусы</a></p>
-
-        <h3>Сделать видео из записи</h3>
-        <p><code>render</code> воспроизводит позы из JSON на MJCF-модели и отдаёт RGB-кадры в стандартный вывод. FFmpeg кодирует поток в MP4. Это просмотр записанной траектории, включая прогрев. Команда рассчитана на сохранённую запись и доступный EGL. В Lima можно использовать FFmpeg внутри VM, если он установлен.</p>
-        <figure class="terminal"><figcaption>Linux или Lima с FFmpeg · отрисовать первый эпизод</figcaption><pre tabindex="0"><code>docker run --rm --pull never --platform linux/amd64 --network none -e MUJOCO_GL=egl \
-  -v "$PWD/T3/demo.py:/tmp/demo.py:ro" \
-  -v "$trace_dir/episode-01.json:/tmp/episode.json:ro" \
-  --entrypoint python3 go1-participant:t3 \
-  /tmp/demo.py render /tmp/episode.json /opt/t2/model/scene.xml \
-  | ffmpeg -n -f rawvideo -pixel_format rgb24 -video_size 960x540 -framerate 30 \
-      -i pipe:0 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$trace_dir/t3-demo.mp4"</code></pre></figure>
-        <p>Если FFmpeg установлен только на Mac, выполните команду Docker через <code>limactl shell</code> и передайте поток FFmpeg в терминале macOS. Подставьте фактический <code>episode-01.json</code> из своего каталога. <a href="../T3/README.md#видео-из-записи-эпизода">Параметры рендера</a></p>
-      </section>
-
       <section id="results" aria-labelledby="results-title">
         <h2 id="results-title">История и результаты</h2>
-        <p class="lede">Первый этап проверил дообучение на диапазоне скоростей. Во втором мы зафиксировали команду 0,6 м/с и стали отбирать веса ещё и по сносу. Лучшая пара весов — <code>v0-ppo-control-200</code> плюс измеренная калибровка контроллера; их вклад разобран в конце раздела.</p>
+        <p class="lede">Первый этап проверил дообучение на диапазоне скоростей. Во втором мы зафиксировали команду 0,6 м/с и стали отбирать веса ещё и по сносу. На этом этапе эталоном был <code>v0-ppo-control-200</code> с калибровкой контроллера. Из этой модели позднее получили B.R.U.T.</p>
+        <p>Ссылки на <code>output/t3-training/</code> ведут к локальным архивам. Сводки, доступные после клонирования, перечислены в <a href="../T3/MODELS.md">каталоге моделей</a>.</p>
 
         <h3>Первое дообучение на скорость · 27–28 ноября 2026</h3>
         <p>Начали с опубликованных весов <code>v0-stock-wtw</code> и хотели улучшить ходьбу дообучением PPO. В Isaac Gym оставили исходную функцию награды, в том числе награду за отслеживание скорости. Команды движения вперёд лежали в диапазоне 0,1–0,6 м/с. Два независимых прогона на 100 и 400 итераций стартовали со стока с seed 42 и learning rate 1e−4. Среднее значение RMSE продольной скорости в системе корпуса за последние 100 итераций составило 0,136 м/с у короткого прогона и 0,091 м/с у длинного. <a href="../output/t3-training/robohack-t3-wandb/csv/summary.csv">Сводка кривых W&amp;B и параметров</a></p>
@@ -682,7 +1292,7 @@ limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
           </table>
         </div>
         <p>В обеих колонках использованы веса <code>v0-stock-wtw</code>. Справа добавлена обратная связь по yaw из кватерниона IMU. При первой команде чистого движения вперёд запоминается текущий курс. Затем кратчайшая угловая ошибка до него умножается на <var>K</var>=2,4 с<sup>−1</sup> и ограничивается ±0,3 рад/с. Результат поступает в угловую компоненту команды для сети. Поворот, боковая команда или остановка снимают опорный курс до следующего прямого участка. <a href="../output/t3-training/heading-confirmation-2026-11-28.json">Измерения стока с IMU</a></p>
-        <p>Проверенное усиление <code>2.4</code> вшито в код как дефолт наряду с разгоном <code>0,65</code> с, прибавкой <code>0,24</code> м/с и боковой поправкой <code>+0,06</code> м/с, поэтому обычная <code>docker build</code> из репозитория воспроизводит вариант 2,4 без внешнего ENV. Переменные <code>T3_HEADING_GAIN</code>, <code>T3_START_RAMP_S</code>, <code>T3_FORWARD_BOOST_MPS</code> и <code>T3_LATERAL_BIAS_MPS</code> переопределяют дефолты, но должны присутствовать <em>внутри</em> Participant: публичный <code>run_local.py</code> передаёт из внешней оболочки только <code>ODOM_SOURCE</code> и <code>NAV_MODE</code>, поэтому переменная перед командой запуска серии не изменит политику. Для стокового сравнения соберите отдельный тег образа с <code>ENV T3_HEADING_GAIN=0 T3_FORWARD_BOOST_MPS=0 T3_START_RAMP_S=0 T3_LATERAL_BIAS_MPS=0</code> и передайте его как <code>--participant-image</code>. Боковая поправка <code>+0,06</code> подобрана под знак сноса публичного стенда и на скрытой трассе требует отдельной проверки. <a href="../T3/controller.py">Реализация обратной связи</a> · <a href="../T3/test_controller.py">Тесты удержания курса</a> · <a href="../T3/legacy/EXPERIMENTS.md">Разбор результатов и приоритетов</a></p>
+        <p>Это историческая проверка влияния одного усиления курса. Обычная сборка сейчас выбирает B.R.U.T. и его настройки из Dockerfile. Вариант <code>stock</code> использует исходные веса Walk These Ways с текущими настройками контроллера, включая boost 0,24 м/с, ramp 0,65 с и bias +0,06 м/с. Для повторения эксперимента с нулевым шейпингом нужен образ с той же конфигурацией, что и у исходной серии. <a href="../Dockerfile">Настройки вариантов</a> · <a href="../T3/test_controller.py">Тесты удержания курса</a></p>
         <p>В другой стоковой серии из репозитория первый эпизод даёт 3,002 м за 8,284 с зачётного времени или 9,784 с от первого кадра. Средняя скорость вперёд на зачётном участке около 0,362 м/с при команде 0,6 м/с. Это разные величины. <a href="../T3/results/t3-results.json">Отдельная серия стока, 10/10</a></p>
 
         <h3>Разделение вклада: что дало PPO, а что — калибровка</h3>
@@ -702,72 +1312,7 @@ limactl copy -r "robohack:$guest_results" "$host_results/"</code></pre></figure>
         <p><strong>Почему вообще возникает недобор.</strong> Это свойство политики Walk These Ways, а не поломка. Вход-выход сети по продольной команде нелинеен и насыщается: чтобы получить фактически 0,6 м/с, на вход походки нужно подать около 0,96 м/с. Крейсер дополнительно ограничен рысью 3 Гц, а перенос Isaac→MuJoCo вносит sim-gap по контактам и демпфированию. Ручной boost — прямая компенсация этой кривой. Задача pilot v2 — чтобы кривую компенсировали сами веса, а не константы в образе. <a href="../T3/EXPERIMENT_LOG.md">Журнал: разделы 5 и 10</a></p>
 
         <h3>Дистилляция вместо матрицы PPO · 30 ноября — 1 декабря 2026</h3>
-        <p>Матрица из 31 прогона PPO не дала ни одного ускорения: все выжившие политики замедлились. Штраф за снос растёт со скоростью, поэтому награда делала медленную ходьбу выгодной, а KL early-stop обрывал 27 прогонов из 31 на 4–5 обновлении из 10. Ответом стала дистилляция: учитель <code>v0</code> с боевым тюнингом записал ~9400 пар состояние→действие в нативном MuJoCo, ученик обучился копировать эти действия. Чемпион — <strong>B.R.U.T.</strong> (<code>v6-last-two-8</code>) с уменьшенным boost 0,10 и нулевым bias: время 3 м на 0,6 м/с — 5,08–5,24 с против 5,39–5,58 у <code>v0</code>, худший снос 0,453 против 0,742 м, падений и safety-отклонений 0 на 63 прогонах. Подробный разбор — в разделе <a href="#distill">«Дистилляция»</a>. <a href="../T3/EXPERIMENT_LOG.md">Журнал: разделы 13–16</a></p>
-      </section>
-
-      <section id="distill" aria-labelledby="distill-title">
-        <h2 id="distill-title">Дистилляция: как мы обошли RL</h2>
-        <p class="lede">К 1 декабря задача T3 сменила формулировку. Оказалось, что <code>v0-ppo-control-200</code> не «не умеет ходить быстрее», а систематически недоисполняет команду: это ошибка калибровки, а не отсутствующий навык. Для калибровки плотный сигнал «правильное действие на каждое состояние» работает лучше скалярной награды. Этот раздел объясняет метод учитель-ученик, провал матрицы PPO и то, как выбирался финальный образ.</p>
-
-        <h3>Почему PPO слился</h3>
-        <p>Мы запустили матрицу из 31 прогона PPO на RTX 3060 владельца: 12 вариантов с одним изменённым гиперпараметром и 9 вариантов с другой формой награды, плюс продолжения. Отбор шёл в нативном MuJoCo, а не по учебным кривым Isaac. Результат — ни одна политика не ускорилась относительно <code>v0</code>; все выжившие замедлились. Две системные причины:</p>
-        <ul>
-          <li><strong>Награда делает замедление выгодным.</strong> Штраф за боковой снос растёт со скоростью: чем быстрее идёт робот, тем дороже каждый сантиметр ухода. При фиксированных весах штрафов политика монотонно выигрывает, снижая скорость. Это свойство формы награды, а не баг реализации.</li>
-          <li><strong>KL early-stop обрывает обучение.</strong> Гейт target KL срабатывал на 4–5 обновлении из 10 у 27 прогонов из 31. Политика не успевала закрепить начатые изменения, а жёсткий reference KL ограничивал суммарный уход от <code>v0</code>.</li>
-        </ul>
-        <p>Вывод: пока награда содержит конкурирующие члены «скорость против сноса», перебор гиперпараметров ищет компромисс, а не решение. Нужен другой источник обучающего сигнала. <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 13</a> · <a href="../T3/legacy/train_matrix_knobs.sh">Рецепты K</a> · <a href="../T3/legacy/train_matrix_design.sh">Рецепты D</a></p>
-
-        <h3>Учитель и ученик</h3>
-        <p>Дистилляция (передача знаний) устроена просто. <strong>Учитель</strong> — уже работающая система: веса <code>v0</code> плюс боевой тюнинг контроллера (boost 0,24 м/с, ramp 0,65 с, bias +0,06 м/с). Он исполняет команду точно, но точность живёт в костылях контроллера, а не в весах. В нативном MuJoCo 3.3.7 учитель проехал скорости 0,1–0,6 м/с и профиль смены команды; записано ~9400 пар «наблюдение → действие». <strong>Ученик</strong> — та же сеть, дообученная копировать записанные действия на тех же наблюдениях. Никакой награды: на каждое состояние есть готовый правильный ответ, ошибка измеряется напрямую. Нижние слои и модуль адаптации заморожены — походка <code>v0</code> сохраняется, меняется только отображение команды в походку.</p>
-        <p>Ночь 1 (<code>T3/training/run_night1.sh</code>, прогон <code>t3-night1-20261201T002630Z</code>, коммит <code>f47af43</code>) обучила 10 вариантов ученика: разные функции потерь, балансировки по скорости и эпизодам, якорные реплеи — и два принципиально разных способа ограничить изменение сети, которые и стали лидерами.</p>
-
-        <h3>Ridge head refit простыми словами</h3>
-        <p>Вариант <code>v6-ridge-1</code> вообще не трогает нейросеть градиентами. Представьте сеть как фабрику признаков: нижние слои превращают сырые наблюдения в осмысленное внутреннее описание состояния, а последний слой — линейная «голова» — переводит это описание в 12 целей суставов. В head refit (он же linear probing) фабрика полностью заморожена и продолжает придумывать те же признаки, что и у <code>v0</code>; перекалибровывается только голова. Математически это ridge-регрессия: подбираем новые веса последнего слоя так, чтобы его выходы совпадали с действиями учителя на записанных активациях предпоследнего слоя, плюс регуляризация λ = 0,1, которая тянет решение к исходным весам <code>v0</code>. У такой задачи есть решение в закрытой форме — один проход линейной алгебры, без эпох и learning rate. Отсюда имя: <code>ridge-1</code>, один проход.</p>
-        <p>Вариант <code>v6-last-two-8</code> чуть смелее: градиентный fine-tune двух последних слоёв (<code>body_2</code> + <code>body_3</code>) с Huber loss, устойчивой к выбросам, за 8 эпох. Всё остальное тоже заморожено. На отложенных кадрах оба лидера примерно вдвое точнее <code>v0</code> воспроизводят действия учителя (RMSE 0,0546 и 0,0615 против 0,1056), а на confirm-скрине трёх holdout-сценариев их meanRMSE скорости — 0,0363 и 0,0444 против 0,0862 у <code>v0</code>. <a href="../T3/training/README.md">Пайплайн дистилляции</a> · <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 14</a></p>
-
-        <h3>Двойная коррекция и подбор boost</h3>
-        <p>Первая проверка финалистов вскрыла ловушку: веса уже выучили компенсацию недобора, а контроллер добавляет поверх ещё боевые 0,24 м/с. Получается <strong>двойная коррекция</strong> — на команде 0,6 м/с <code>ridge</code> разгоняется до 0,715 м/с. Перехлёст вместо недобора. Поэтому для дистиллятов boost пришлось подбирать заново свипом 0,06/0,10/0,14/0,18 м/с (ramp 0,65 с):</p>
-        <div class="table" tabindex="0" role="region" aria-labelledby="distill-sweep">
-          <table class="metrics">
-            <caption id="distill-sweep">Свип boost · нативный MuJoCo, команда 0,6 м/с, время до 3 м</caption>
-            <thead><tr><th scope="col">Boost, м/с</th><th scope="col"><code>ridge</code> RMSE</th><th scope="col"><code>ridge</code> время</th><th scope="col"><code>last-two</code> RMSE</th><th scope="col"><code>last-two</code> время</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">0,06</th><td><strong>0,0121</strong></td><td>5,10 с</td><td>0,0246</td><td>5,21 с</td></tr>
-              <tr><th scope="row">0,10</th><td>0,0193</td><td>4,85 с</td><td><strong>0,0047</strong></td><td>4,97 с</td></tr>
-              <tr><th scope="row">0,14</th><td>0,0477</td><td>4,64 с</td><td>0,0301</td><td>4,76 с</td></tr>
-              <tr><th scope="row">0,18</th><td>0,0753</td><td>4,45 с</td><td>0,0553</td><td>4,58 с</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>Оптимум по RMSE: <code>ridge</code> — boost 0,06, <code>last-two</code> — boost 0,10. Боковой bias 0,06, подобранный под снос <code>v0</code>, дистиллятам вредит: их собственный снос уже мал, и поправка раздувает его обратно. Финальный bias у обоих — ноль. Попутно исправлен баг стенда: <code>T3/stress_native.py</code> при <code>--tuning validated</code> затирал env-переменные тюнинга, теперь окружение уважается. <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 15</a></p>
-
-        <h3>Финальный confirm и чемпион</h3>
-        <p>Решающая серия — три holdout-сценария, не участвовавших ни в обучении, ни в свипе: low-friction (трение 0,57, пауза 2,6 с), short-stand (0,68, 1,64 с), high-friction (0,91, 3,06 с). На каждый — команды 0,1–0,6 м/с и профиль смены скорости, 21 прогон на политику, 63 всего. Нативный MuJoCo 3.3.7, симулятор revision <code>3473f086</code>, Safety Block T2 в цикле, IMU 2,4 у всех. Падений 0, safety-отклонений 0.</p>
-        <div class="table" tabindex="0" role="region" aria-labelledby="distill-confirm">
-          <table class="metrics">
-            <caption id="distill-confirm">Финальный confirm · 3 holdout-сценария × 7 прогонов на политику, 1 декабря 2026</caption>
-            <thead><tr><th scope="col">Метрика</th><th scope="col"><code>v0</code> (boost 0,24 / bias 0,06)</th><th scope="col"><code>v6-ridge-1</code> (0,06 / 0)</th><th scope="col"><code>v6-last-two-8</code> (0,10 / 0)</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">MeanRMSE фиксированных команд, м/с</th><td>0,0607</td><td><strong>0,0275</strong></td><td>0,0307</td></tr>
-              <tr><th scope="row">Время 3 м на 0,6 м/с</th><td>5,45–5,58 с</td><td>5,21–5,31 с</td><td><strong>5,14–5,24 с</strong></td></tr>
-              <tr><th scope="row">Пиковый снос в профиле</th><td>0,288–0,312 м</td><td>0,096–0,106 м</td><td>0,102–0,106 м</td></tr>
-              <tr><th scope="row">Худший fixed-снос (0,1 м/с)</th><td>0,742 м</td><td>0,622 м</td><td><strong>0,453 м</strong></td></tr>
-              <tr><th scope="row">Изменение сноса на 0,6 м/с относительно v0</th><td>—</td><td>+22,42…+51,88 мм</td><td>+5,16 мм на low-friction, −19,39 мм на short-stand, −14,92 мм на high-friction</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>Контрольная прямая на 0,6 м/с, каждый со своей проверенной конфигурацией: сток 6,48 с, <code>v0</code> 5,39 с, <code>ridge</code> 5,18 с, <code>last-two</code> 5,08 с. <strong>Чемпион — B.R.U.T. (<code>v6-last-two-8</code>)</strong>: он чуть уступает <code>ridge</code> в среднем RMSE, но выигрывает худший снос (0,453 против 0,622 м) и быстрее проходит 3 м. Для зачёта на незнакомом полу минимум худшего случая важнее средней точности. На полу с низким трением снос чемпиона вырос с 10,02 до 15,18 мм относительно <code>v0</code>. При торможении 0,6→0,2 в профиле (phase 4) RMSE чемпиона выше, чем у <code>v0</code> на 0,0055–0,0078 м/с; знак остаточного сноса на скрытом стенде может отличаться от публичного; формальный гейт парных регрессий 1e-6 непроходим для быстрых политик, поэтому критерий отбора смещён на время + снос + RMSE при нулевых падениях. <a href="../T3/EXPERIMENT_LOG.md">Журнал, раздел 16</a> · <a href="../T3/MODELS.md">Карточки моделей</a></p>
-
-        <h3>ENV чемпиона и сборка образа</h3>
-        <p>Дефолты контроллера в коде остались <code>v0</code>-шными (boost 0,24 / ramp 0,65 / bias 0,06) — их менять нельзя, от них зависит воспроизведение старых замеров и страховка-откат. Образ чемпиона пинит свою конфигурацию через ENV:</p>
-        <figure class="terminal"><figcaption>Конфигурация чемпиона внутри Participant и сборка образа</figcaption><pre tabindex="0"><code>ENV T3_HEADING_GAIN=2.4
-ENV T3_FORWARD_BOOST_MPS=0.10
-ENV T3_START_RAMP_S=0.65
-ENV T3_LATERAL_BIAS_MPS=0
-
-bash T3/build_final.sh            # t3:latest
-bash T3/build_final.sh ridge      # t3:ridge</code></pre></figure>
-        <p>Скрипт проверяет SHA-256 весов из <code>T3/checkpoints/</code>, ставит <code>self_trained_rl: true</code> в <code>ping</code> и вшивает ENV в образ — снаружи их передавать не нужно. Страховка-откат: <code>v0-ppo-control-200</code> со старой конфигурацией через <code>bash T3/build_final.sh v0</code>. Почему дистилляция обошла RL именно здесь: задача оказалась калибровкой считывания команды, а не новым навыком; ~9400 готовых ответов дают плотный сигнал вместо конфликтующей скалярной награды; заморозка нижних слоёв сохранила походку, что подтвердили нулевые падения на всех 63 прогонах. <a href="../T3/build_final.sh">Скрипт сборки</a> · <a href="../T3/README.md">Запуск и проверка</a></p>
+        <p>Матрица из 31 прогона PPO не дала ни одного ускорения: все выжившие политики замедлились. Штраф за снос растёт со скоростью, поэтому награда делала медленную ходьбу выгодной, а KL early-stop обрывал 27 прогонов из 31 на 4–5 обновлении из 10. Ответом стала дистилляция: ученик обучился копировать действия на смеси удачных демонстраций и контрольных траекторий <code>v0</code>. Чемпион — <strong>B.R.U.T.</strong> (<code>v6-last-two-8</code>) с уменьшенным boost 0,10 и нулевым bias: время 3 м на 0,6 м/с — 5,08–5,24 с против 5,39–5,58 у <code>v0</code>, худший снос 0,453 против 0,742 м, падений и safety-отклонений 0 на 63 прогонах. Подробный разбор — в разделе <a href="#distill">«Дистилляция»</a>. <a href="../T3/EXPERIMENT_LOG.md">Журнал: разделы 13–16</a></p>
       </section>
 
       <section id="validation-journal" aria-labelledby="validation-journal-title">
@@ -829,7 +1374,7 @@ bash T3/build_final.sh ridge      # t3:ridge</code></pre></figure>
 
         <h3>Пилот PPO на удержание скорости</h3>
         <p><code>v1-speed-pilot-100</code> получил 100 обновлений от <code>v0-ppo-control-200</code> на командах 0,4–0,6 м/с. Обучение на RTX 3060 заняло 241 с. В Isaac Gym средняя ошибка продольной скорости в системе корпуса снизилась с 0,171 до 0,113 м/с по первым и последним десяти обновлениям. В новом парном ROS/MuJoCo с одинаковым Safety Block и IMU 2,4 пилот не подтвердил прирост скорости. <a href="../T3/MODELS.md#v1-speed-pilot-100">Происхождение весов</a></p>
-        <p>При команде 0,6 м/с обе политики прошли 10 из 10 эпизодов. Фактическая медианная скорость эталона и пилота составила 0,342 и 0,336 м/с. Медианный пиковый снос вырос с 0,135 до 0,313 м, худший — с 0,227 до 0,369 м. На 0,4 и 0,2 м/с пилот также медленнее. Рабочей моделью остаётся <code>v0-ppo-control-200</code>. <a href="../T3/EXPERIMENT_LOG.md#7-пилот-на-удержание-скорости--29-ноября">Полный протокол и сравнение</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-pilot-5TOL2wzY/summary.json">Метрики и ссылки на трассы</a></p>
+        <p>При команде 0,6 м/с обе политики прошли 10 из 10 эпизодов. Фактическая медианная скорость эталона и пилота составила 0,342 и 0,336 м/с. Медианный пиковый снос вырос с 0,135 до 0,313 м, худший — с 0,227 до 0,369 м. На 0,4 и 0,2 м/с пилот также медленнее. После этой ноябрьской серии рабочей моделью оставили <code>v0-ppo-control-200</code>. <a href="../T3/EXPERIMENT_LOG.md#7-пилот-на-удержание-скорости--29-ноября">Полный протокол и сравнение</a> · <a href="../output/t3-training/model-catalog/evaluations/speed-pilot-5TOL2wzY/summary.json">Метрики и ссылки на трассы</a></p>
         <p>В профиле смены скорости обе политики завершили по три эпизода. После команды 0 продвижение составило около 2,2 см у каждой. Замедление до 0,2 м/с заняло 0,45 с у эталона и 1,40 с у пилота по времени установления. Пиковый снос за профиль вырос с 0,109 до 0,255 м по медиане.</p>
         <h3>Диагностика провала pilot v1 · почему учебные графики не сошлись с MuJoCo</h3>
         <p>Разбор показал сразу четыре причины, и все они учтены в плане v2.</p>
@@ -839,111 +1384,20 @@ bash T3/build_final.sh ridge      # t3:ridge</code></pre></figure>
           <li><strong>Reference KL не удержал уход.</strong> Мягкий штраф <var>β</var>=0,02 — это слагаемое в целевой функции, а не запрет. Накопленное расхождение с родителем дошло до 0,390 нат. Гейт <code>--target-kl</code> ограничен другим: он останавливает только обработку текущего rollout, тогда как шаги между итерациями накапливаются свободно. В v2 накопленный KL к родителю — жёсткий гейт примерно 0,05 нат с остановкой прогона.</li>
           <li><strong>Overfit к телеметрии обучения.</strong> Учебный RMSE в Isaac падал, а метрики MuJoCo ухудшались. Отбор по парным прогонам в MuJoCo — главный фильтр v2, а не кривые обучения.</li>
         </ul>
-        <p>Дополнительно серия подборов <code>train_mujoco.py</code> на CPU Mac (<code>v2-mujoco-residual-4</code>, <code>v3-mujoco-command-5</code>, варианты <code>v4-*</code>) улучшала скорость ценой сноса и не прошла публичный отбор. Это калибровка, а не обучение PPO; рабочим эталоном остаётся <code>v0-ppo-control-200</code>. <a href="../T3/MODELS.md">Карточки кандидатов</a> · <a href="../T3/EXPERIMENT_LOG.md#7-пилот-на-удержание-скорости--29-ноября">Протокол v1</a></p>
+        <p>Дополнительно серия подборов <code>train_mujoco.py</code> на CPU Mac (<code>v2-mujoco-residual-4</code>, <code>v3-mujoco-command-5</code>, варианты <code>v4-*</code>) улучшала скорость ценой сноса и не прошла публичный отбор. Это калибровка, а не обучение PPO; рабочим эталоном на тот момент был <code>v0-ppo-control-200</code>. <a href="../T3/MODELS.md">Карточки кандидатов</a> · <a href="../T3/EXPERIMENT_LOG.md#7-пилот-на-удержание-скорости--29-ноября">Протокол v1</a></p>
       </section>
 
       <section id="next" aria-labelledby="next-title">
-        <h2 id="next-title">Блоки к сдаче и план pilot v2</h2>
-        <p class="lede">Дедлайн перенесён на декабрь. Цель владельца — не просто набрать 30 баллов, а лучшая ходьба среди равных: время до 3 м, точность скорости, пиковый снос и устойчивость как метрики качества.</p>
-
-        <h3>Что блокирует сдачу сейчас</h3>
-        <div class="callout">
-          <p><strong>Переменные образа.</strong> <code>T3_HEADING_GAIN</code>, <code>T3_FORWARD_BOOST_MPS</code>, <code>T3_START_RAMP_S</code> и <code>T3_LATERAL_BIAS_MPS</code> сейчас <em>не заданы</em> в Dockerfile и entrypoint. Дефолт всех четырёх — 0, поэтому собранный образ ведёт себя как сток без коррекции: вся измеренная калибровка теряется. Проблема признана, исправление (явные <code>ENV</code> для зафиксированной конфигурации) готовится в ветке <code>t3-cleanup</code>. До этого собирайте trained-образ с нужными <code>ENV</code> явно и проверяйте конфигурацию образа перед серией.</p>
-        </div>
+        <h2 id="next-title">Что проверить дальше</h2>
         <ul>
-          <li><strong>Материалы дообучения.</strong> Обученные веса и журналы прогонов лежат в <code>output/t3-training/</code>, исключённом из Git. Для +15 баллов за самостоятельное дообучение к сдаче нужно приложить архив прогона: <code>run-*</code> с чекпойнтами, <code>training.patch</code>, <code>experiment.txt</code>, журналами и контрольными суммами — так, как описано в разделе про перенос. <a href="../T3/legacy/README.md#сборка-образов-ppo">Требования сборщика</a></li>
-          <li><strong>Боковая поправка под конкретный стенд.</strong> <code>T3_LATERAL_BIAS_MPS=+0,06</code> подобрана под правый снос публичного стенда. Это калибровка наблюдаемого смещения, а не универсальное свойство политики; на приватной трассе судьи знак и размер могут отличаться. Удержание курса по IMU — безопасная часть коррекции, bias — самая хрупкая.</li>
+          <li><strong>Устойчивость на публичном стенде.</strong> Повторите серию на выбранном образе с известным коммитом. Сопоставьте падения и тайм-ауты с движением корпуса и отклонениями T2. Для нового кандидата фиксируйте отдельно ID весов и настройки контроллера. <a href="#evaluate">Публичный прогон</a> · <a href="../T3/MODELS.md#правило">Правила каталога</a></li>
+          <li><strong>Происхождение обучения.</strong> B.R.U.T. и материалы подтверждения лежат в Git. SHA-256 исходных данных и тренера для точного повтора записаны в пакете. При сравнении новых результатов сохраняйте seed, веса, настройки, версию симулятора и свежие трассы. <a href="../T3/training/results/t3-night1-20261201T002630Z/PROOF.md">Пакет подтверждения</a></li>
+          <li><strong>Очный этап.</strong> Для испытания походки на физическом Go1 нужен собственный ROS 2-драйвер на форке FreeDog SDK с ограничением суставных координат и защитой от самоколлизий. Перед первым заездом проверьте состояние суставов, IMU и остановку на стенде. <a href="ONSITE.md">Очное ТЗ</a> · <a href="TEAM-START.md">План команды</a></li>
         </ul>
-
-        <h3>План pilot v2 · скорость вдоль курса весами</h3>
-        <p>Цель — убрать ручные костыли из образа: чтобы фактическая скорость совпадала с командой на 0,1/0,2/0,4/0,6 м/с <strong>без</strong> boost, ramp и bias. Реализация идёт в ветке <code>t3-pilot-v2</code>.</p>
-        <ol>
-          <li><strong>Награда вдоль курса.</strong> Трекинг скорости по <code>course_forward_velocity</code> (проекция на ось трассы; уже в патче) одновременно со штрафом прямолинейности — кривая походка больше не даст «скорости» за счёт поворота корпуса.</li>
-          <li><strong>Жёсткий гейт reference KL ≈ 0,05.</strong> Накопленное расхождение с родителем останавливает прогон, а не мягко штрафуется.</li>
-          <li><strong>Команды uniform 0,1–0,6 м/с</strong> вместо узкого диапазона 0,4–0,6 — политика должна держать всю шкалу, а не одну точку.</li>
-          <li><strong>300–400 обновлений, 2 сида.</strong> Повтор по сидам (seed 44–45) показывает, что эффект обучения не лотерея одного запуска. Валидация — на seed+10000.</li>
-          <li><strong>Отбор по MuJoCo-парам.</strong> Кандидаты сравниваются парными прогонами в публичном MuJoCo с неизменным Safety Block, не по учебным кривым Isaac. На каждого кандидата — не менее 10 свежих публичных ROS-эпизодов.</li>
-          <li><strong>Критерий принятия.</strong> Фактическая скорость ≈ команда на 0,1/0,2/0,4/0,6 при сохранении сноса и 10/10. Тогда boost/ramp/bias убираются из конфигурации сдачи.</li>
-        </ol>
-        <p><strong>Справочник техник, если v2 не сойдётся.</strong> По возрастанию стоимости: reward engineering (форма трекинга, веса), curriculum (расширение диапазона команд, длины дистанции), KL-anchoring к родителю, отбор чекпойнтов по целевой метрике MuJoCo, domain randomization (вариации трения, массы, задержек между средами). System identification пропущен сознательно: параметры судьи и приватного стенда неизвестны. Адаптация к скользкому полу не в приоритете — зачётные условия базовые. Teacher-student, residual policy и AMP — тяжёлые техники на период после хакатона. <a href="../T3/legacy/EXPERIMENTS.md">Дорожная карта</a> · <a href="../T3/EXPERIMENT_LOG.md">Полный журнал гипотез</a></p>
-
-        <h3>Железо и его ограничения</h3>
-        <ul>
-          <li><strong>Обучение PPO — только WSL с RTX 3060:</strong> Isaac Gym Preview 4 требует NVIDIA CUDA, Linux x86‑64 и Python 3.8. Mac Apple Silicon такую среду не даёт ни нативно, ни в Parallels.</li>
-          <li><strong>Mac — инференс и оценка:</strong> публичный ROS/MuJoCo, детерминированный нативный стресс-стенд и эволюционный подбор <code>train_mujoco.py</code> на CPU. Это место отбора кандидатов, а не обучения PPO.</li>
-          <li><strong>Почему не обучать в MuJoCo:</strong> движок не даёт массового GPU-параллелизма — 1024 среды Isaac против последовательных прогонов на CPU. Перенос тренера в MuJoCo/MPS — отдельная R&amp;D-задача, не в этом цикле.</li>
-        </ul>
-
-        <h3>Про seed и воспроизводимость</h3>
-        <p><code>seed_simulation</code> фиксирует генераторы Python, NumPy и PyTorch; в прогонах — <code>WTW_SEED=42</code>, валидация на seed+10000. Фиксация сида не означает бит-в-бит повторяемости вывода: <code>cudnn.deterministic</code> не включён, а GPU-физика Isaac Gym даёт вариабельность. Поэтому эффект обучения подтверждают повтором на другом сиде (44–45), а не пересказом одного удачного запуска. Разброс между сидами — то, что отличает «работает» от «повезло».</p>
-      </section>
-
-      <section id="read" aria-labelledby="read-title">
-        <h2 id="read-title">Код и диагностика</h2>
-        <h3>Пять остановок по коду</h3>
-        <ol>
-          <li><a href="../entrypoint.sh">entrypoint.sh</a> возвращает JSON для <code>ping</code> и при режиме T3 запускает Python с ROS-окружением. Найдите, откуда берётся скорость для Judge.</li>
-          <li><a href="../T3/participant.py">T3/participant.py</a> хранит <code>LowState</code> и скорость, проверяет свежесть данных и собирает <code>LowCmd</code>. Проследите, какие входы поступают в <code>Controller.command()</code>.</li>
-          <li><a href="../T3/policy.py">T3/policy.py</a> собирает 70 значений и историю. Проследите <code>JOINT_ORDER</code> на суставе <code>FR_hip</code>, от индекса 0 в Unitree до 3 в модели и обратно.</li>
-          <li><a href="../T3/controller.py">T3/controller.py</a> ограничивает цель, отвечает за частоту инференса и курс. В <a href="../T2/safety_block.py">T2/safety_block.py</a> проследите, когда обновляется <code>last_angles</code> и когда меняются коэффициенты удержания.</li>
-          <li><a href="../T3/legacy/train.sh">T3/legacy/train.sh</a> подготавливает окружение и экспорт. <a href="../T3/legacy/training/walk-these-ways.patch">Патч</a> изменяет среду, PPO и валидацию. <a href="../T3/checkpoints/convert.py">Конвертер</a> сверяет TorchScript и NumPy. Продолжите от выбранных весов к <a href="../T3/legacy/README.md#сборка-образов-ppo">сборщику</a> и <a href="../T3/demo.py">оценке в MuJoCo</a>.</li>
-        </ol>
-        <h3>Воспроизвести один кадр на CPU</h3>
-        <p>Для этого примера хватит Python 3 и NumPy. Для регрессионных тестов нужен также MuJoCo 3.3.7. Можно использовать имеющееся окружение с этими пакетами. В новом окружении используйте, например, Python 3.12. Установка пакетов потребует доступ к индексу. <a href="../T3/legacy/ML_SPEC.md">Исходный кадр и единицы</a></p>
-        <figure class="terminal"><figcaption>Однократно · подготовить отдельное окружение для чтения кода</figcaption><pre tabindex="0"><code>python3.12 -m venv "$HOME/.venvs/robohack-t3-check"
-. "$HOME/.venvs/robohack-t3-check/bin/activate"
-python -m pip install numpy mujoco==3.3.7</code></pre></figure>
-        <figure class="terminal"><figcaption>Из корня проекта · пример с кадром из T3/legacy/ML_SPEC.md</figcaption><pre tabindex="0"><code>python3 - &lt;&lt;'PY'
-import numpy as np
-from T3.policy import WalkTheseWays
-
-imu = [0.999965, -0.000938, -0.008262, 0.000162]
-q = [-0.003237, 0.820020, -1.825633, 0.003391, 0.820740, -1.828031,
-     -0.003579, 0.834104, -1.858165, 0.004525, 0.834706, -1.860273]
-dq = [-0.001574, -0.004156, 0.000381, 0.001474, -0.004225, 0.000130,
-      -0.001965, -0.003039, -0.004386, 0.002150, -0.003145, -0.004513]
-cmd = [0.3, 0.0, 0.0]
-model = WalkTheseWays()
-first = model.step(imu, q, dq, cmd)
-model.reset()
-again = model.step(imu, q, dq, cmd)
-assert first.shape == (12,) and np.isfinite(first).all()
-np.testing.assert_array_equal(first, again)
-print(np.round(first, 6))
-PY</code></pre></figure>
-        <p>В начале вывода ожидаются примерно −0,136432, 0,992386 и −1,933882 рад. Они относятся к <code>FR_hip</code>, <code>FR_thigh</code> и <code>FR_calf</code>. В последующих кадрах история меняется. Этот тест показывает декодирование действий и сброс состояния. Поведение на ногах проверяет целый эпизод.</p>
-        <figure class="terminal"><figcaption>Из корня проекта · справка и регрессия очереди T2/T3</figcaption><pre tabindex="0"><code>python3 -m T3.demo series --help
-python3 -m T3.straight_metrics --help
-bash T3/legacy/train.sh --help
-bash T3/legacy/train_straight.sh --help
-bash T3/legacy/evaluate_night.sh --help
-PYTHONPATH=T2 python3 T3/test_controller.py -v</code></pre></figure>
-        <p><code>PYTHONPATH</code> нужен, потому что тест импортирует <code>safety_block</code> и вспомогательные классы из соседней папки T2. Сам скрипт добавляет свой каталог <code>T3</code> при запуске файлом. В тестах проверяются нулевое усиление и валидация параметра, знак и насыщение обратной связи, сброс курса и смена целевой команды во время проверки предыдущей.</p>
-        <p>Чтобы вручную повторить экспорт JIT → NPZ, используйте окружение с PyTorch и NumPy. Путь результата ниже одноразовый, итоговый архив в репозитории сохраняется. <a href="../T3/checkpoints/README.md">Происхождение и точность экспорта</a></p>
-        <figure class="terminal"><figcaption>Дополнительная проверка весов · из корня проекта</figcaption><pre tabindex="0"><code>run_dir='/path/to/run-YYYYMMDDTHHMMSSZ-XXXXXX'
-export_dir=$(mktemp -d)
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -m T3.checkpoints.convert \
-  "$run_dir/checkpoints" "$export_dir/walk_these_ways.npz"</code></pre></figure>
-
-        <h3>Если что-то остановилось</h3>
-        <div class="table">
-          <table>
-            <caption>Первый шаг диагностики по симптому</caption>
-            <thead><tr><th scope="col">Симптом</th><th scope="col">Действие</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">Ubuntu не видит GPU</th><td>Сначала <code>nvidia-smi</code>. В WSL проверьте версию WSL 2 и драйвер на Windows, затем повторите подготовку. Если импорт проходит, но Isaac Gym не создаёт симуляцию, проверьте на нативной Ubuntu 20.04 с NVIDIA.</td></tr>
-              <tr><th scope="row">Isaac просит архив</th><td>Укажите Preview 4 через <code>--isaac-gym</code> в <code>train.sh</code>. Обёртка A/B использует подготовленный кэш по умолчанию. <code>--prepare-only</code> проверяет зависимости.</td></tr>
-              <tr><th scope="row">Кэш занят или GPU упирается в видеопамять</th><td>Дождитесь прежде запущенного процесса в этом кэше. При нехватке VRAM попробуйте короткий запуск с 128 или 512 средами через <code>train.sh</code>. Для сравнения двух новых ручных прогонов выставьте одинаковое число сред и общие параметры, A/B-обёртка фиксирует 1024.</td></tr>
-              <tr><th scope="row">В W&amp;B пусто</th><td>Сверьте <code>effective_mode</code> в <code>wandb_status.json</code>, проект и имя группы, проверьте API и скрытый ввод ключа. Локально смотрите <code>metrics.jsonl</code>; сообщения об ошибках SDK остаются в <code>training.log</code>.</td></tr>
-              <tr><th scope="row">Docker не запускает linux/amd64</th><td>Войдите в нужный профиль Lima, проверьте <code>docker version</code>, доступ к демону и поддержку amd64. Сборка должна загрузить тег в текущий Docker с <code>--load</code>.</td></tr>
-              <tr><th scope="row">Нет телеметрии в demo.py</th><td>Проверьте путь <code>run_local.py</code>, наличие образов в том же Docker и запуск пары в T3 headless. Смотрите stderr либо <code>candidate-*/demo.log</code>. <code>--wait</code> — лимит ожидания телеметрии по часам. <code>--duration</code> — лимит зачётного времени симуляции.</td></tr>
-              <tr><th scope="row">Цели вычисляются, робот стоит</th><td>Проверьте свежесть <code>/lowstate</code>, наличие команды скорости и разницу между <code>/lowcmd_bare</code> и <code>/lowcmd</code>. Для отказов защиты смотрите предел перехода, самоколлизию и предыдущую принятую цель.</td></tr>
-              <tr><th scope="row">Походка неустойчива</th><td>Сверьте WXYZ с XYZW, порядок ног, нейтральные углы, масштабы действий и PD-параметры. Сравните 20 мс инференса и 10 мс целеуказания. По <code>straight_metrics.py</code> проверьте также ошибку курса и боковой снос.</td></tr>
-              <tr><th scope="row">Образ не собирается из NPZ</th><td>Проверьте полноту <code>run-*</code> с манифестом, сохранёнными JIT и <code>training.log</code>, затем <code>selected_iteration</code>. При <code>0</code> валидация выбрала исходную модель.</td></tr>
-              <tr><th scope="row">FFmpeg получает пустой поток</th><td>Убедитесь, что путь к трассе доступен из Docker, и посмотрите ошибку <code>render</code> перед сообщением FFmpeg. Для рендера нужен рабочий EGL; запись JSON и измерение метрик работают без него.</td></tr>
-            </tbody>
-          </table>
-        </div>
+        <details class="disclosure">
+          <summary>Итог pilot v2 и последующих экспериментов PPO</summary>
+          <p>В ноябре цель была в том, чтобы улучшить точность движения без ручных поправок. В pilot v2 проверили награду вдоль курса, жёсткий reference KL и два seed. Четыре отобранных чекпойнта прошли по 3/3 в нативном MuJoCo, однако уступили <code>v0</code> по времени и RMSE скорости на 0,6 м/с. Следующая матрица PPO тоже не дала ускорения. После этого команда перешла к дистилляции. <a href="../T3/EXPERIMENT_LOG.md#12-pilot-v2-с-меньшим-шагом-ppo--29-ноября">Эксперименты pilot v2</a> · <a href="#distill">Переход к дистилляции</a></p>
+        </details>
       </section>
 
       <section id="course" aria-labelledby="course-title">
@@ -969,9 +1423,9 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -m T3.checkpoints.convert \
           age<sub>sensor</sub> = <var>t</var><sub>ROS,now</sub> − <var>t</var><sub>ROS,obs</sub><br>
           age<sub>receipt</sub> = <var>t</var><sub>steady,now</sub> − <var>t</var><sub>steady,last receipt</sub>.
         </div>
-        <p>Для перехода между различными суставными целями Safety Block линейно интерполирует углы и проверяет полученные позы. Если наибольшее изменение по любому суставу 4,25°, то шаг сетки до 0,1° даёт 43 отрезка и до 44 проверяемых поз с обеими границами. Ограничение в 5° относится к переходу между целями, сетка в 0,1° — к дискретизации проверки внутри перехода. <a href="../T3/participant.py">Проверка свежести T3</a> · <a href="../T2/safety_block.py">Таймер удержания T2</a> · <a href="../T2/collision_guard.py">Интерполяция самоколлизий</a></p>
+        <p>Для перехода между различными суставными целями Safety Block линейно интерполирует углы и проверяет полученные позы. Если наибольшее изменение 4,25°, исходная сетка 0,1° даёт 43 интервала. Код делит их пополам. Получается 86 отрезков и до 87 проверяемых поз с обеими границами. Ограничение 5° применяется к целому переходу, а шаг до 0,05° — к проверке внутри него. <a href="../T3/participant.py">Проверка свежести T3</a> · <a href="../T2/safety_block.py">Таймер удержания T2</a> · <a href="../T2/collision_guard.py">Интерполяция самоколлизий</a></p>
         <div class="formula">
-          <var>N</var> = max(1, ceil(max<sub>j</sub>|<var>q</var><sub>target,j</sub> − <var>q</var><sub>prev,j</sub>| / 0,1°))<br>
+          <var>N</var> = 2 · max(1, ceil(max<sub>j</sub>|<var>q</var><sub>target,j</sub> − <var>q</var><sub>prev,j</sub>| / 0,1°))<br>
           <var>q</var><sup>(k)</sup> = <var>q</var><sub>prev</sub> + (<var>k</var>/<var>N</var>)(<var>q</var><sub>target</sub> − <var>q</var><sub>prev</sub>), &nbsp; <var>k</var> = 0, …, <var>N</var>.
         </div>
         <h3>Геометрия и оценка T4</h3>
@@ -990,7 +1444,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -m T3.checkpoints.convert \
         <p class="lede">Кратко — что означает каждый термин в этом справочнике и где он встречается в проекте.</p>
         <dl class="steps">
           <dt>PPO (Proximal Policy Optimization)</dt>
-          <dd>Алгоритм обучения политик: собирает rollout, затем аккуратно обновляет веса, ограничивая размер шага обрезкой отношения вероятностей и порогом KL. В T3 — 5 эпох по 4 мини-батча на итерацию, <var>ε</var>=0,2, целевой KL 0,02. <a href="#rl">Раздел «Одна итерация PPO»</a></dd>
+          <dd>Алгоритм обучения политик: собирает rollout, затем аккуратно обновляет веса, ограничивая размер шага обрезкой отношения вероятностей и порогом KL. В архивном PPO для T3 — 5 эпох по 4 мини-батча на итерацию, <var>ε</var>=0,2, целевой KL 0,02. <a href="#rl">Раздел «Одна итерация PPO»</a></dd>
           <dt>Reward (награда)</dt>
           <dd>Число за один шаг, которое обучение максимизирует в сумме по эпизоду. В T3 базовая награда Walk These Ways включает трекинг скорости, поддержку позы и штрафы; патч добавляет штраф за снос и ошибку курса. Формулировка награды определяет поведение сильнее, чем hyper-parameters. <a href="#formulas">Формулы улучшений</a></dd>
           <dt>Policy (политика)</dt>
@@ -1000,7 +1454,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -m T3.checkpoints.convert \
           <dt>Checkpoint (чекпойнт)</dt>
           <dd>Снимок весов на конкретной итерации обучения (<code>ac_weights_000200.pt</code>). Отбор по валидации выбирает лучший чекпойнт, а не «последний» — выбранные 200 из 400 обновлений <code>v0-ppo-control-200</code> пример.</dd>
           <dt>Seed (зерно генератора случайных чисел)</dt>
-          <dd>Начальное состояние всех генераторов прогона. Одинаковый seed делает запуск воспроизводимым «из коробки», но не гарантирует побитового совпадения вывода на GPU. Повтор на втором сиде (44–45) доказывает, что результат не единичная удача. <a href="#next">Про seed</a></dd>
+          <dd>Начальное состояние всех генераторов прогона. Одинаковый seed делает запуск воспроизводимым «из коробки», но не гарантирует побитового совпадения вывода на GPU. Повторы с разными seed показывают, насколько результат зависит от начальных условий. <a href="#next">Про seed</a></dd>
           <dt>Sim-gap (разрыв симуляций)</dt>
           <dd>Разница между Isaac Gym и публичным MuJoCo: решатель контактов, демпфирование, задержки. Политика может идеально выглядеть в одной симуляции и деградировать в другой — поэтому финальный отбор только по парам MuJoCo, а учебные кривые — диагностика.</dd>
           <dt>Domain randomization</dt>
@@ -1035,18 +1489,24 @@ MuJoCo — образ и серия, успехи, медиана времени
           <noscript><p>Скопируйте заметки в свой файл, чтобы сохранить их.</p></noscript>
           <div class="print-notes" id="print-notes"></div>
         </div>
-        <h3>Вопросы для самопроверки</h3>
-        <ol>
-          <li>Где проверяется предел 5°, с чем сравнивается новая цель и зачем 50 Гц инференса при 100 Гц публикации?</li>
-          <li>Почему по <code>0.6</code> в <code>/cmd_vel</code> нельзя вычислить реальную скорость корпуса и каким топиком её измеряет локальный наблюдатель?</li>
-          <li>Где появляется латент, что видит критик и какие блоки остаются после экспорта?</li>
-          <li>Зачем две независимые проверки и чем стоп по KL отличается от ранней остановки после валидаций?</li>
-          <li>Кто управляет ногами T4, кто читает его одометрию в T5 и как это связано с работой T3?</li>
-        </ol>
+        <h3 id="quick-check">Вопросы для самопроверки</h3>
+        <p>Сформулируйте ответ своими словами, затем откройте разбор.</p>
+        <details class="disclosure">
+          <summary>Узел T3 получает часы, но состояние суставов перестало обновляться. Что увидит T2?</summary>
+          <p>Через 100 мс симуляционного времени без свежего <code>/lowstate</code> T3 прекратит посылать цели. T2 продолжит публиковать последнюю принятую команду. Через 400 мс от последнего входа T2 применит коэффициенты удержания. <a href="#walkthrough">Путь команды в коде</a></p>
+        </details>
+        <details class="disclosure">
+          <summary>Судья прислал 0,6 м/с. Где увидеть, сколько Go1 прошёл на самом деле?</summary>
+          <p><code>/cmd_vel</code> хранит запрос. Локальный наблюдатель строит траекторию по <code>/odom/ground_truth</code> и сохраняет измерения в JSON эпизода. <a href="#evaluate">Запись и чтение эпизода</a></p>
+        </details>
+        <details class="disclosure">
+          <summary>Зачем критик в PPO и откуда берутся ответы для B.R.U.T.?</summary>
+          <p>Критик оценивает ожидаемую будущую награду. Вместе с данными заезда это помогает оценить, оказалось ли действие лучше ожидания. При дистилляции B.R.U.T. копирует нормированные действия из записанных кадров учителя. <a href="#rl">Актор и критик</a> · <a href="#distill">Учитель и ученик</a></p>
+        </details>
         <h3>Где читать дальше</h3>
         <ul>
           <li><a href="HACKATHON.md#source-4">ТЗ T3</a> · <a href="HACKATHON.md#source-3">ТЗ T2</a> · <a href="HACKATHON.md#source-5">ТЗ T4</a> · <a href="HACKATHON.md#source-6">ТЗ T5</a></li>
-          <li><a href="../T3/README.md">Локальный запуск T3</a> · <a href="../T3/legacy/TRAINING.md">Инструкция по обучению</a> · <a href="../T3/legacy/ML_SPEC.md">ML-спецификация</a> · <a href="../T3/legacy/EXPERIMENTS.md">Дорожная карта экспериментов</a></li>
+          <li><a href="../T3/README.md">Локальный запуск T3</a> · <a href="../T3/training/README.md">Инструкция по дистилляции</a> · <a href="../T3/legacy/TRAINING.md">Архив PPO</a> · <a href="../T3/legacy/ML_SPEC.md">ML-спецификация</a> · <a href="../T3/legacy/EXPERIMENTS.md">Дорожная карта экспериментов</a></li>
           <li><a href="https://arxiv.org/abs/1707.06347">Schulman и др. · Proximal Policy Optimization Algorithms</a></li>
           <li><a href="https://arxiv.org/abs/1506.02438">Schulman и др. · High-Dimensional Continuous Control Using Generalized Advantage Estimation</a></li>
           <li><a href="https://arxiv.org/abs/2212.03238">Margolis и Agrawal · Walk These Ways</a></li>
@@ -1061,7 +1521,7 @@ MuJoCo — образ и серия, успехи, медиана времени
     const copyStatus = document.querySelector('#copy-status');
     for (const block of document.querySelectorAll('.terminal')) {
       const label = block.querySelector('figcaption');
-      const code = block.querySelector('code');
+      const code = block.querySelector('pre > code');
       const button = document.createElement('button');
       button.className = 'copy';
       button.type = 'button';
@@ -1071,7 +1531,7 @@ MuJoCo — образ и серия, успехи, медиана времени
       button.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(code.textContent);
-          copyStatus.textContent = 'Команда скопирована.';
+          copyStatus.textContent = 'Код скопирован.';
           button.textContent = 'Скопировано';
           button.setAttribute('aria-label', 'Скопировано — ' + commandLabel);
         } catch {
@@ -1093,15 +1553,40 @@ MuJoCo — образ и серия, успехи, медиана времени
       label.append(button);
     }
 
-    const tocLinks = document.querySelectorAll('.toc a');
-    function showCurrentFragment() {
-      for (const link of tocLinks) {
-        if (link.hash === location.hash) link.setAttribute('aria-current', 'location');
-        else link.removeAttribute('aria-current');
-      }
+    const frameLeg = document.querySelector('#frame-leg');
+    const frameRows = document.querySelectorAll('[data-frame-leg]');
+    function showFrameLeg() {
+      for (const rows of frameRows) rows.hidden = rows.dataset.frameLeg !== frameLeg.value;
     }
-    showCurrentFragment();
-    window.addEventListener('hashchange', showCurrentFragment);
+    frameLeg.addEventListener('change', showFrameLeg);
+    showFrameLeg();
+    frameLeg.closest('.frame-control').hidden = false;
+
+    const chapters = Array.from(document.querySelectorAll('main > section[id]'), section => ({
+      section,
+      link: document.querySelector('.toc a[href="#' + section.id + '"]'),
+    }));
+    let activeChapter;
+    let pendingChapterUpdate = null;
+    function showCurrentChapter() {
+      pendingChapterUpdate = null;
+      const readingLine = Math.min(220, window.innerHeight * 0.3);
+      let current;
+      for (const chapter of chapters) {
+        if (chapter.section.getBoundingClientRect().top > readingLine) break;
+        current = chapter.link;
+      }
+      if (current === activeChapter) return;
+      activeChapter?.removeAttribute('aria-current');
+      current?.setAttribute('aria-current', 'location');
+      activeChapter = current;
+    }
+    function queueChapterUpdate() {
+      if (pendingChapterUpdate === null) pendingChapterUpdate = requestAnimationFrame(showCurrentChapter);
+    }
+    showCurrentChapter();
+    window.addEventListener('scroll', queueChapterUpdate, { passive: true });
+    window.addEventListener('resize', queueChapterUpdate);
 
     const notes = document.querySelector('#study-notes');
     const notesStatus = document.querySelector('#notes-status');
@@ -1135,6 +1620,225 @@ MuJoCo — образ и серия, успехи, медиана времени
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
+    (() => {
+      function initLab() {
+        const lab = document.getElementById('lab');
+        if (!lab) return;
+        const nav = lab.querySelector('.lab-route-nav');
+        const tabs = Array.from(nav.querySelectorAll('a'));
+        const panes = tabs.map(tab => lab.querySelector(tab.hash));
+
+        nav.setAttribute('role', 'tablist');
+        function showStep(index) {
+          tabs.forEach((tab, i) => {
+            tab.setAttribute('aria-selected', String(i === index));
+            tab.tabIndex = i === index ? 0 : -1;
+            panes[i].hidden = i !== index;
+          });
+        }
+        tabs.forEach((tab, index) => {
+          const pane = panes[index];
+          tab.id = pane.id + '-tab';
+          tab.setAttribute('role', 'tab');
+          tab.setAttribute('aria-controls', pane.id);
+          pane.setAttribute('role', 'tabpanel');
+          pane.setAttribute('aria-labelledby', tab.id);
+          pane.tabIndex = 0;
+          tab.addEventListener('click', event => {
+            event.preventDefault();
+            showStep(index);
+          });
+          tab.addEventListener('keydown', event => {
+            const destinations = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+            if (event.key === ' ') {
+              event.preventDefault();
+              showStep(index);
+            } else if (Object.hasOwn(destinations, event.key)) {
+              event.preventDefault();
+              const next = destinations[event.key];
+              showStep(next);
+              tabs[next].focus();
+            }
+          });
+        });
+        function openLinkedStep() {
+          const index = tabs.findIndex(tab => tab.hash === location.hash);
+          if (index >= 0) showStep(index);
+        }
+        showStep(0);
+        openLinkedStep();
+        window.addEventListener('hashchange', openLinkedStep);
+
+        const tick = lab.querySelector('#lab-tick');
+        const rewind = lab.querySelector('#lab-rewind');
+        const timeLabel = lab.querySelector('#lab-time');
+        const clockResult = lab.querySelector('#lab-clock-result');
+        const rows = lab.querySelectorAll('.lab-lane:not(.lab-axis)');
+        let cycle = 0;
+        function setCycle(value) {
+          cycle = value;
+          const ms = value * 10;
+          timeLabel.textContent = ms + ' мс';
+          tick.disabled = value === 6;
+          rewind.disabled = value === 0;
+          rows.forEach(row => row.querySelectorAll('i').forEach((marker, index) => {
+            marker.classList.toggle('lab-now', index === value);
+            marker.classList.toggle('lab-past', index <= value);
+          }));
+          if (!value) {
+            clockResult.textContent = '0 мс. Первая цель уже рассчитана. Продвиньте часы на один такт.';
+          } else {
+            const events = value % 2 === 0
+              ? 'T3 рассчитывает новую цель. T2 публикует последнюю проверенную команду.'
+              : 'T3 повторно отправляет прежнюю цель. T2 публикует последнюю проверенную команду.';
+            clockResult.textContent = ms + ' мс. ' + events + ' После старта: расчётов сети — ' + Math.floor(value / 2) + ', публикаций T2 — ' + value + '.';
+          }
+        }
+        tick.addEventListener('click', () => setCycle(Math.min(cycle + 1, 6)));
+        rewind.addEventListener('click', () => setCycle(0));
+        setCycle(0);
+
+        const angle = lab.querySelector('#lab-angle');
+        const timeout = lab.querySelector('#lab-timeout');
+        const verdict = lab.querySelector('#lab-safe-result');
+        function checkTarget() {
+          const degrees = Number(angle.value);
+          const change = Math.abs(degrees);
+          const label = (degrees > 0 ? '+' : '') + degrees + '°';
+          lab.querySelector('#lab-angle-value').textContent = label;
+          angle.setAttribute('aria-valuetext', degrees + ' градусов');
+          let title, reason;
+          if (timeout.checked) {
+            title = 'Удержание.';
+            reason = 'Прошло 400 мс без входа. T2 удерживает последний принятый угол 0° с kp = 40 и kd = 2.';
+          } else if (change > 5) {
+            title = 'Цель отклонена.';
+            reason = 'Шаг ' + change + '° превышает предел 5°. На выходе остаётся предыдущая команда с углом 0°.';
+          } else {
+            title = 'Цель принята.';
+            reason = 'Шаг ' + change + '° укладывается в предел 5°. После проверки T2 может опубликовать цель ' + label + '.';
+          }
+          angle.disabled = timeout.checked;
+          verdict.dataset.state = (timeout.checked || change > 5) ? 'stop' : 'go';
+          const heading = document.createElement('strong');
+          heading.textContent = title;
+          verdict.replaceChildren(heading, ' ' + reason);
+        }
+        angle.addEventListener('input', checkTarget);
+        timeout.addEventListener('change', checkTarget);
+        checkTarget();
+        lab.querySelectorAll('.lab-controls').forEach(control => { control.hidden = false; });
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initLab, { once: true });
+      else initLab();
+    })();
+
+    (() => {
+      function initRL() {
+        const demo = document.getElementById('rl-demo');
+        if (!demo) return;
+        const find = id => demo.querySelector('#' + id);
+        const number = (n, fixed = false) => n.toLocaleString('ru-RU', {
+          minimumFractionDigits: fixed ? 2 : 0, maximumFractionDigits: 2
+        }).replace('-', '−');
+        const weight = find('rl-weight');
+        function updateReward() {
+          const w = Number(weight.value);
+          const fast = 4.8 - w * 0.6;
+          const straight = 4.2;
+          weight.setAttribute('aria-valuetext', number(w));
+          find('rl-weight-value').textContent = number(w);
+          for (const [id, value] of [['rl-fast', fast], ['rl-straight', straight]]) {
+            const card = find(id);
+            card.dataset.best = String(value >= Math.max(fast, straight) - 1e-8);
+            find(id + '-value').textContent = number(value, true);
+            card.querySelector('i').style.width = (value / 5 * 100) + '%';
+          }
+          const result = Math.abs(fast - straight) < 1e-8
+            ? 'Ничья. Штраф за снос в точности погасил преимущество в 0,6 м.'
+            : fast > straight
+              ? 'Выигрывает быстрая походка. Дополнительные 0,6 м вперёд приносят больше очков, чем отнимает снос.'
+              : 'Выигрывает прямая походка. Боковой снос стоит дороже дополнительных 0,6 м вперёд.';
+          find('rl-reward-result').textContent = result + ' Очки за быстрый проход: 4,8 − ' + number(w) + ' × 0,6 = ' + number(fast, true) + '.';
+        }
+        const ratio = find('rl-ratio');
+        const signs = demo.querySelectorAll('input[name="rl-advantage"]');
+        const plot = demo.querySelector('.rl-plot');
+        const canvas = find('rl-curve');
+        const ctx = canvas.getContext('2d');
+        const clipped = r => Math.min(1.2, Math.max(0.8, r));
+        const contribution = (r, a) => Math.min(r * a, clipped(r) * a);
+        function drawCurve(r, a) {
+          if (!ctx || !canvas.clientWidth) return;
+          const width = canvas.clientWidth, height = canvas.clientHeight;
+          const dpr = window.devicePixelRatio || 1;
+          canvas.width = Math.round(width * dpr);
+          canvas.height = Math.round(height * dpr);
+          ctx.scale(dpr, dpr);
+          const left = 39, right = width - 29, top = 14, bottom = height - 23;
+          const x = value => left + (value - 0.4) * (right - left) / 1.2;
+          const lower = a > 0 ? 0.15 : -0.85;
+          const y = value => bottom - (value - lower) * (bottom - top) / 0.7;
+          function line(points, color, weight, dash = []) {
+            ctx.beginPath();
+            points.forEach(([px, py], i) => { if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+            ctx.strokeStyle = color; ctx.lineWidth = weight; ctx.setLineDash(dash); ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.fillStyle = '#29434a';
+          ctx.fillRect(x(0.8), top, x(1.2) - x(0.8), bottom - top);
+          ctx.font = '11px ui-monospace, monospace';
+          ctx.fillStyle = '#c9d8db';
+          ctx.textAlign = 'right';
+          [0.2, 0.5, 0.8].forEach(tick => {
+            const value = a > 0 ? tick : -tick;
+            line([[left,y(value)],[right,y(value)]], '#40575f', 1);
+            ctx.fillText(number(value), left - 6, y(value) + 3);
+          });
+          ctx.textAlign = 'center';
+          [0.4, 0.8, 1, 1.2, 1.6].forEach(tick => ctx.fillText(number(tick), x(tick), height - 6));
+          ctx.textAlign = 'left'; ctx.fillText('r', right + 17, height - 6);
+          line([[left, y(0.4 * a)], [right, y(1.6 * a)]], '#bdcdd5', 2, [4, 4]);
+          line([0.4, 0.8, 1.2, 1.6].map(tick => [x(tick), y(contribution(tick, a))]), '#d3ef85', 3);
+          line([[x(r), top], [x(r), bottom]], '#91a5a9', 1, [2, 3]);
+          ctx.beginPath(); ctx.arc(x(r), y(contribution(r, a)), 4.5, 0, 2 * Math.PI);
+          ctx.fillStyle = '#122a3a'; ctx.fill(); ctx.strokeStyle = '#efffc4'; ctx.lineWidth = 2; ctx.stroke();
+        }
+        function updatePPO() {
+          const r = Number(ratio.value);
+          const a = Number(demo.querySelector('input[name="rl-advantage"]:checked').value);
+          const raw = r * a, bounded = clipped(r) * a, actual = contribution(r, a);
+          find('rl-ratio-value').textContent = number(r);
+          ratio.setAttribute('aria-valuetext', number(r));
+          find('rl-raw-value').textContent = number(raw, true);
+          find('rl-clip-value').textContent = number(bounded, true);
+          find('rl-loss-value').textContent = number(actual, true);
+          let result;
+          if (a > 0 && r >= 1.2) {
+            result = 'Действие оказалось удачным. При r от 1,2 можно выбирать его ещё чаще, но вклад уже останется прежним.';
+          } else if (a < 0 && r <= 0.8) {
+            result = 'Действие оказалось неудачным. При r до 0,8 можно выбирать его ещё реже, но вклад уже останется прежним.';
+          } else if (a > 0) {
+            result = 'Действие оказалось удачным. Если политика будет выбирать его чаще, вклад вырастет. Рост остановится при r = 1,2.';
+          } else {
+            result = 'Действие оказалось неудачным. Если политика будет выбирать его реже, вклад вырастет. Рост остановится при r = 0,8.';
+          }
+          find('rl-ppo-result').textContent = 'Вклад L = ' + number(actual, true) + '. ' + result;
+          drawCurve(r, a);
+        }
+        demo.querySelectorAll('.rl-control').forEach(control => { control.hidden = false; });
+        if (ctx) plot.hidden = false;
+        weight.addEventListener('input', updateReward);
+        ratio.addEventListener('input', updatePPO);
+        signs.forEach(radio => radio.addEventListener('change', updatePPO));
+        updateReward(); updatePPO();
+        if (ctx && typeof ResizeObserver === 'function') {
+          new ResizeObserver(() => drawCurve(Number(ratio.value), Number(demo.querySelector('input[name="rl-advantage"]:checked').value))).observe(canvas);
+        }
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initRL, { once: true });
+      else initRL();
+    })();
   </script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 
 - **Вход** — заданная скорость движения и поворота в `/cmd_vel`, углы суставов и ориентация корпуса в `/lowstate`, время симуляции в `/clock`.
 - **Выход** — нейросеть рассчитывает цели для 12 суставов и передаёт их в `/lowcmd_bare`. Блок T2 публикует проверенные команды для симулятора в `/lowcmd`.
-- **Где читать** — путь команды в [разделе «Как это работает»](#как-это-работает), требования в [ТЗ T3](../Docs/HACKATHON.md#source-4), порядок работы в [старте для команды](../Docs/TEAM-START.md).
+- **Где читать** — путь команды в [разделе «Как это работает»](#как-это-работает), требования в [ТЗ T3](../Docs/HACKATHON.md#source-4), порядок работы в [практикуме по симулятору](../Docs/archive/remote-stage/TEAM-START.md).
 - **Первая проверка** — из корня проекта с установленным NumPy запусти `PYTHONPATH=T2 python3 T3/test_controller.py -v HeadingHoldTest`. Без ROS 2 проходят 6 тестов коррекции курса и разгона с итогом `OK`. Сохранённые результаты ходьбы смотри в [разделе «Результаты в Git»](#результаты-в-git).
 
 ## Финальный образ
@@ -49,7 +49,7 @@ flowchart LR
 | Замеры и запись эпизодов | [demo.py](demo.py) (публичный ROS/MuJoCo) · [speed_report.py](speed_report.py) · [straight_metrics.py](straight_metrics.py) |
 | Стресс-проверки | [stress_native.py](stress_native.py) (нативный MuJoCo) · [stress_cases.json](stress_cases.json) · [stress_report.py](stress_report.py) |
 | Тесты | [test_controller.py](test_controller.py) |
-| Результаты и доки | [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md) · [MODELS.md](MODELS.md) · [../Docs/T3-HANDBOOK.html](../Docs/T3-HANDBOOK.html) · [../Docs/T3-HANDOFF.md](../Docs/T3-HANDOFF.md) |
+| Результаты и доки | [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md) · [MODELS.md](MODELS.md) · [../Docs/T3-HANDBOOK.html](../Docs/T3-HANDBOOK.html) · [Архив пилота PPO](../Docs/archive/remote-stage/T3-HANDOFF.md) |
 | Обучение (дистилляция) | [training/](training/) — данные, тренер, скрины; [пакет подтверждения для организаторов](training/results/t3-night1-20261201T002630Z/PROOF.md) |
 | Архив PPO | [Материалы экспериментов и исходная ревизия](legacy/README.md) |
 
