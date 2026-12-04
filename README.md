@@ -1,12 +1,22 @@
-# Unitree Go1 · Participant
+# Robohack · Unitree Go1
 
-Один контейнер для T3, T4 и T5 с проверкой допуска T1. В T3 Go1 идёт с политикой B.R.U.T., в T4 оценивает движение по лидару и IMU, в T5 строит карту, идёт к цели и распознаёт ArUco. [Веса B.R.U.T.](T3/checkpoints/B.R.U.T.npz) · [Архитектура](architecture.md) · [Регламент](Docs/HACKATHON.md) · [Учебник](Docs/GUIDE.md)
+Robohack управляет виртуальным Go1 и обрабатывает данные его датчиков. Наш код работает в контейнере **Participant**. Отдельный контейнер **Simulator** моделирует робота и запускает испытание. Контейнеры обмениваются сообщениями через ROS 2.
 
-[T1 · допуск](T1/README.md) · [T2 · Safety Block](T2/README.md) · [T3 · ходьба и обучение](T3/README.md) · [T4 · одометрия](T4/README.md) · [T5 · навигация](T5/README.md)
+Если открываете репозиторий впервые, начните со [старта для команды](Docs/TEAM-START.md). Там есть первый практикум для пяти участников и что проверять, если запуск пошёл не по плану. [Карта кода и потоков данных](architecture.md) помогает пройти от команды запуска до нужного файла.
+
+| Испытание | Что делает код | С чего начать |
+| --- | --- | --- |
+| [T1 · Допуск](T1/README.md) | Сообщает судье, какие режимы поддерживает образ | [`entrypoint.sh`](entrypoint.sh) в режиме `ping` |
+| [T2 · Защита суставов](T2/README.md) | Проверяет команды суставов перед исполнением | [`safety_block.py`](T2/safety_block.py) |
+| [T3 · Ходьба](T3/README.md) | Превращает заданную скорость в движения суставов с помощью B.R.U.T. | [`participant.py`](T3/participant.py) |
+| [T4 · Одометрия](T4/README.md) | Оценивает положение корпуса по лидару и IMU | [`node.py`](T4/node.py) |
+| [T5 · Навигация](T5/README.md) | Строит карту, ведёт Go1 к цели и распознаёт метки ArUco | [`t5.launch.py`](T5/t5.launch.py) |
+
+Общий образ из корня запускает `ping`, `T3`, `T4` и `T5`. T2 можно проверить в отдельном образе. Его Safety Block также работает внутри T3. [Регламент заочного этапа](Docs/HACKATHON.md) · [Учебник по стенду](Docs/GUIDE.md)
 
 ## Сборка и проверка
 
-Выполните из корня репозитория. Временная рабочая копия берёт исходники из конкретного коммита `main`, поэтому локальные отчёты и результаты можно оставить в основном каталоге. При сборке нужны Docker Buildx и доступ к репозиториям пакетов. Во время `ping` сеть отключена.
+Из корня репозитория соберите образ и запустите `ping`. Нужны запущенный Docker, Buildx и доступ к репозиториям пакетов при сборке. Команда берёт исходники из последнего коммита `main`. Для проверки другой ревизии задайте её в `COMMIT` и используйте соответствующий тег. Во время `ping` сеть отключена.
 
 ```bash
 COMMIT=$(git rev-parse --verify main)
@@ -31,7 +41,7 @@ time docker run --rm --pull never --platform linux/amd64 --network none \
 
 ### Публичный симулятор
 
-Из корня репозитория подготовьте исходники и образ Simulator. Если закреплённая копия исходников уже есть, команда её использует.
+После проверки `ping` подготовьте исходники и образ Simulator в том же терминале, чтобы сохранилось значение `PART_IMAGE`. Если запускаете в другом терминале, задайте в нём `PART_IMAGE`, `SIM_ROOT` и `SIM_IMAGE`.
 
 ```bash
 SIM_REV=3473f086fd8a111592b4b9d822500c79f20c811a
@@ -46,46 +56,12 @@ fi
 docker pull --platform linux/amd64 "$SIM_IMAGE"
 ```
 
-Проверяйте режимы отдельными запусками. T3 фиксирует прохождение эпизода; стандартный запуск T4 поднимает узлы, а для движения и расчёта метрик запустите [испытатель T4](T4/README.md#публичный-заезд). Для полного измерения T5 с журналом контактов используйте [отдельный прогон](T5/evaluate.md).
+Выберите режим. Завершите текущий запуск перед переходом к следующему.
 
-```bash
-python3 T3/demo.py series "$SIM_ROOT/run_local.py" \
-  --sim-image "$SIM_IMAGE" --participant-image "$PART_IMAGE" \
-  --speed 0.6 --count 10 --output "$(mktemp -d)/t3"
-python3 "$SIM_ROOT/run_local.py" --task T4 --headless --logs \
-  --sim-image "$SIM_IMAGE" --participant-image "$PART_IMAGE" --domain 151
-# Остановите запуск T4 через Ctrl+C перед запуском T5.
-python3 "$SIM_ROOT/run_local.py" --task T5 --headless --logs --course-width 1.0 \
-  --sim-image "$SIM_IMAGE" --participant-image "$PART_IMAGE"
-```
+- [T3 · Один эпизод ходьбы](T3/README.md#публичный-симулятор)
+- [T4 · Заезд по квадрату с замером одометрии](T4/README.md#публичный-заезд)
+- [T5 · Запуск курса](T5/README.md) и [замер цели, меток и контактов](T5/evaluate.md)
 
 ## Публикация
 
-После подтверждения отправьте проверенный коммит в GitHub и тот же образ в Harbor. Тег образа содержит сокращённый SHA коммита.
-
-```bash
-COMMIT=$(git rev-parse --verify main)
-RELEASE_TAG="main-$(git rev-parse --short=12 "$COMMIT")"
-PART_IMAGE="go1-participant:$RELEASE_TAG"
-IMAGE_REPO=registry.cookcloud.ru/b_r_u_t/b_r_u_t
-test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$PART_IMAGE")" = "$COMMIT" &&
-  git push origin "$COMMIT:refs/heads/main" &&
-  docker login registry.cookcloud.ru &&
-  docker tag "$PART_IMAGE" "$IMAGE_REPO:$RELEASE_TAG" &&
-  docker push "$IMAGE_REPO:$RELEASE_TAG" &&
-  docker buildx imagetools inspect "$IMAGE_REPO:$RELEASE_TAG"
-```
-
-Скопируйте значение `Digest` целиком с префиксом `sha256:`. Проверьте загрузку и автономный `ping` по этому адресу. Последние две строки печатают значения для полей «GitHub (конкретный коммит)» и «Команда загрузки образа» личного кабинета. Материалы для подтверждения дообучения собраны в пакете T3. [Инструкция организаторов](Docs/HACKATHON.md#source-11) · [Материалы T3](T3/training/results/t3-night1-20261201T002630Z/PROOF.md)
-
-```bash
-printf 'Digest: '
-read -r DIGEST
-FINAL_IMAGE="$IMAGE_REPO@${DIGEST:?Укажите sha256:digest}"
-docker pull --platform linux/amd64 "$FINAL_IMAGE"
-docker run --rm --pull never --platform linux/amd64 --network none \
-  --cap-drop ALL --security-opt no-new-privileges \
-  --entrypoint /entrypoint.sh "$FINAL_IMAGE" ping
-printf 'https://github.com/hyket/Robohack/commit/%s\n' "$COMMIT"
-printf 'docker pull --platform linux/amd64 %s\n' "$FINAL_IMAGE"
-```
+Порядок отправки коммита и проверенного образа заочного этапа находится в [инструкции T1](T1/README.md#публикация).

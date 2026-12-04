@@ -2,6 +2,13 @@
 
 Самостоятельный образ Participant для задания T2. Среда внутри образа — Ubuntu 22.04, ROS 2 Humble и Cyclone DDS, платформа `linux/amd64`. Процесс запускается от пользователя `participant` с UID 10001.
 
+## Быстрый вход
+
+- **Вход** — команды для 12 суставов Go1 в `/lowcmd_bare` и время симуляции в `/clock`.
+- **Выход** — проверенные команды в `/lowcmd`. Если команда опасна или поток команд пропал, блок удерживает последнюю безопасную цель.
+- **Где читать** — правила проверки в [safety_block.py](safety_block.py), требования в [ТЗ T2](../Docs/HACKATHON.md#source-3), порядок работы в [старте для команды](../Docs/TEAM-START.md).
+- **Первая проверка** — из корня проекта с установленным NumPy запусти `python3 T2/safety_block.py --self-test`. При успехе скрипт печатает `Проверка без ROS 2` и число проверок полей и переходов. Замеры работы с симулятором собраны в [результатах ревью](../Docs/REVIEW-T2-T5.md#результаты-проверок-на-момент-ревью).
+
 ## Обработка команд
 
 Узел принимает `/lowcmd_bare` и публикует `/lowcmd` с номинальным периодом 10 мс по `/clock` при `use_sim_time=true`. Команда, пришедшая до `/clock`, получает время первой отметки симуляции. При паузе новых публикаций нет. При откате часов узел удерживает последнюю безопасную цель и сбрасывает результаты проверок и ожидающие команды предыдущего отсчёта времени. Через 0,4 с симуляционного времени без входа узел также переходит к удержанию.
@@ -61,6 +68,10 @@ python safety_block.py --collision-test
 
 ## Происхождение и лицензии зависимостей
 
+README устанавливается в оба образа по пути `/usr/local/share/doc/t2/README.md`.
+
+### go1-simulator-public
+
 Таблица проверяемых пар `t2_collision_pairs.csv` и `requirements.lock` взяты из go1-simulator-public, коммит `3473f086fd8a111592b4b9d822500c79f20c811a`. Файл `requirements.lock` в источнике называется `config/standalone-python.lock`.
 
 ```text
@@ -86,6 +97,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### unitree_go
 
 Исходники `unitree_go` взяты из [unitree_ros2](https://github.com/unitreerobotics/unitree_ros2/tree/668d1ec5a05d1c38d3306bdca7d59f2ba3581a88/cyclonedds_ws/src/unitree/unitree_go).
 
@@ -121,4 +134,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-Модель Go1 соответствует [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/0059d4335f8156206f63a35662313385f7ad6d74/unitree_go1). Её [лицензия](model/LICENSE) поставляется вместе с моделью. README устанавливается в оба образа по пути `/usr/local/share/doc/t2/README.md`.
+### Модель Go1
+
+Модель Go1 соответствует [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/0059d4335f8156206f63a35662313385f7ad6d74/unitree_go1). Её [лицензия](model/LICENSE) поставляется вместе с моделью.
