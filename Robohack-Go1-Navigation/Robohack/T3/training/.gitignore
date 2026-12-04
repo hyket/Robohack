@@ -1,0 +1,7 @@
+/data/*
+!/data/SHA256SUMS
+!/data/demonstrations.json
+!/data/demonstrations.npz
+!/data/v0-ppo-control-200.npz
+/results/*
+!/results/t3-night1-20261201T002630Z/

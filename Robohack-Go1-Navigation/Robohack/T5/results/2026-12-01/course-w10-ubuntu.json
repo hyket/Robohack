@@ -1,0 +1,140 @@
+{
+  "event": "summary",
+  "reason": "action_finished",
+  "evaluated": true,
+  "start_ns": 89155000000,
+  "end_ns": 281265000000,
+  "action_status": 6,
+  "action_terminal_observed_ns": 281265000000,
+  "goal_reached": false,
+  "goal_points": 0,
+  "pose_coverage": true,
+  "goal_pose": null,
+  "best_pose": {
+    "sim_ns": 269041000000,
+    "pose": [
+      17.779148227400203,
+      0.14535076906679942,
+      0.11830049200360633
+    ],
+    "position_error_m": 4.922997970136375,
+    "yaw_error_deg": 6.778118906127787
+  },
+  "final_pose": {
+    "sim_ns": 281241000000,
+    "pose": [
+      17.62753569404929,
+      0.05876682051721843,
+      0.281694676427935
+    ],
+    "position_error_m": 5.07280471478429,
+    "yaw_error_deg": 16.139916070624032
+  },
+  "markers": {
+    "scene_total": 19,
+    "scene_ids_reported": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "coverage": 0.8947368421052632,
+    "points_before_visibility_check": 12,
+    "ids_not_in_scene": [],
+    "malformed_messages": 0
+  },
+  "contacts": {
+    "status": "violation",
+    "complete": true,
+    "first_ns": 89155000000,
+    "last_ns": 281265000000,
+    "first_missing_step_ns": null,
+    "violations": [
+      {
+        "pair": [
+          "go1::RL_calf::RL_calf_collision",
+          "ground_plane::link::collision"
+        ],
+        "started_ns": 244325000000,
+        "qualified_ns": 244344000000,
+        "force_n": 65.09024510064252
+      },
+      {
+        "pair": [
+          "go1::RR_calf::RR_calf_collision",
+          "ground_plane::link::collision"
+        ],
+        "started_ns": 94982000000,
+        "qualified_ns": 95001000000,
+        "force_n": 61.63851722711394
+      }
+    ],
+    "source": "gzserver_world_update_end",
+    "frames": 192111,
+    "missing_frames": 0,
+    "robot_force_feedback_frames": 192111,
+    "parse_errors": 0,
+    "error": null
+  },
+  "contacts_at_physical_goal": null,
+  "safety_points": 0,
+  "participant_image_id": "sha256:928f886d3d4a9ec8aaf071fd32a5cf68e5bd6b1e7b0acf88a35e4c13e1b583d3",
+  "simulator_image_digest": "sha256:c79ddbece6cc7d00f114a9a9a09be0bae061ebb35ca722bcbe51bf75fce1b2e3",
+  "course_width_m": 1.0,
+  "action_result": "ABORTED",
+  "platform": "Ubuntu ARM in Parallels, 10 vCPU and 8 GiB, amd64 via QEMU, VirGL on Apple M4 Pro",
+  "elapsed_sim_seconds": 192.11,
+  "wall_seconds_until_action_terminal_approx": 1852.0,
+  "aggregate_rtf_approx": 0.10373110151187906,
+  "consecutive_contact_runs": [
+    {
+      "pair": [
+        "go1::FL_calf::FL_calf_collision",
+        "ground_plane::link::collision"
+      ],
+      "runs_at_least_20_ms": 0,
+      "longest_run_ms": 7,
+      "peak_force_n": 272.0250443057163
+    },
+    {
+      "pair": [
+        "go1::FR_calf::FR_calf_collision",
+        "ground_plane::link::collision"
+      ],
+      "runs_at_least_20_ms": 0,
+      "longest_run_ms": 2,
+      "peak_force_n": 185.70585050276705
+    },
+    {
+      "pair": [
+        "go1::RL_calf::RL_calf_collision",
+        "ground_plane::link::collision"
+      ],
+      "runs_at_least_20_ms": 1,
+      "longest_run_ms": 20,
+      "peak_force_n": 182.60035958686512
+    },
+    {
+      "pair": [
+        "go1::RR_calf::RR_calf_collision",
+        "ground_plane::link::collision"
+      ],
+      "runs_at_least_20_ms": 102,
+      "longest_run_ms": 45,
+      "peak_force_n": 187.85209881588838
+    }
+  ]
+}

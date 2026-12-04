@@ -1,0 +1,8 @@
+/entrypoint.sh text eol=lf
+/T2/*.sh text eol=lf
+/T3/*.sh text eol=lf
+/T3/legacy/*.sh text eol=lf
+/T3/legacy/training/*.patch text eol=lf whitespace=-blank-at-eol
+/T3/training/*.sh text eol=lf
+/T4/*.sh text eol=lf
+/T5/*.sh text eol=lf

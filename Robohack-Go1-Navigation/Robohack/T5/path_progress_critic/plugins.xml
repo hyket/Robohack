@@ -1,0 +1,5 @@
+<library path="robohack_t5_path_progress">
+  <class type="robohack_t5::PathProgressCritic" base_class_type="dwb_core::TrajectoryCritic">
+    <description>Penalizes a shortfall in predicted progress along the current path.</description>
+  </class>
+</library>

@@ -1,0 +1,141 @@
+{
+  "scenario": "course_w10, Ubuntu B2, simulation time in seconds and geometry in metres",
+  "type": "offline projection and published-costmap replay",
+  "source": {
+    "simulator_commit": "3473f086fd8a111592b4b9d822500c79f20c811a",
+    "model_files": [
+      "go1_ws/src/go1_description/urdf/const.xacro",
+      "go1_ws/src/go1_description/urdf/leg.xacro",
+      "go1_ws/src/go1_description/urdf/go1.urdf.xacro"
+    ],
+    "champ_library_commit": "8c50f649b3fd28a123beaf6f9618ddfaa1589559",
+    "baffle_rosbag_sha256": "e74d00656a97de8e04427cdf14b26977b074d6f7d0701c1ebd60522c97ff0215",
+    "costmap_event_summary_sha256": "dcdd4878aae00ae2d1a279743519aa6856b6085f5ea410b7de69ceb6dfb3b4dc"
+  },
+  "projection": {
+    "frame": "horizontal, trunk origin, measured yaw removed",
+    "method": "FK on hip and shoulder cylinders, thigh and calf boxes, and foot spheres of all four legs, plus trunk and IMU boxes; foot-camera meshes are visual. Joint+IMU traces were reconstructed with interpolated roll and pitch; baffle TF uses recorded leg rotations and odometry roll/pitch.",
+    "joint_imu_samples": [
+      8983,
+      19772
+    ],
+    "baffle_tf_samples": 75243,
+    "baffle_tf_interval_s": [
+      272.868,
+      348.954
+    ],
+    "warm_tf_samples_overlapping_baffle_tf": 7403,
+    "union_observed_xy_bounds_m": {
+      "x": [
+        -0.38053,
+        0.23855
+      ],
+      "y": [
+        -0.17481,
+        0.16519
+      ]
+    },
+    "baffle_roll_range_deg": [
+      -3.371423686934466,
+      2.774769720156217
+    ],
+    "baffle_pitch_range_deg": [
+      -3.4566707533890537,
+      2.5955592782168653
+    ]
+  },
+  "command_envelope": {
+    "abs_vx_mps": 0.1,
+    "abs_vy_mps": 0.08,
+    "abs_yaw_rate_radps": 0.45,
+    "stance_s": 0.25,
+    "nominal_height_m": 0.28,
+    "swing_height_m": 0.04,
+    "target_horizontal_excursion_upper_m": [
+      0.03106,
+      0.03256
+    ],
+    "nominal_level_collision_bounds_m": {
+      "x": [
+        -0.392,
+        0.24
+      ],
+      "abs_y": 0.18
+    },
+    "conditional_tilted_collision_bounds_m": {
+      "abs_roll_pitch_deg": 8,
+      "x": [
+        -0.438,
+        0.285
+      ],
+      "abs_y": 0.222
+    },
+    "assumptions": "Ideal CHAMP joint tracking and level ground. The tilt limit is a stated scenario bound, not a simulator joint or stability guarantee."
+  },
+  "nav2": {
+    "previous_padded_inscribed_radius_m": 0.27,
+    "candidate_unpadded_bounds_m": {
+      "x": [
+        -0.45,
+        0.3
+      ],
+      "y": [
+        -0.24,
+        0.24
+      ]
+    },
+    "padding_m": 0.01,
+    "candidate_padded_inscribed_radius_m": 0.25,
+    "global_resolution_m": 0.05,
+    "local_resolution_m": 0.025
+  },
+  "map_replay": {
+    "method": "Reconstruct full grids and updates. Compare discrete Euclidean clearance to occupied cell centers. Check eight-connected known-cell paths to the exact goal in the corridor crop extending 1.25 m before/after start and goal and 1.35 m to either side. Polygon overlap uses all occupied cell squares, not samples on the edges.",
+    "snapshots": {
+      "at_event": {
+        "snapshots": 13,
+        "inscribed_core_cells_checked": 108402,
+        "old_mask_disagreements": 0,
+        "old_known_paths_to_exact_goal": 1,
+        "candidate_free_start_cells": 13,
+        "candidate_known_paths_to_exact_goal": 13
+      },
+      "next_map_fixed_event_pose": {
+        "snapshots": 13,
+        "inscribed_core_cells_checked": 108402,
+        "old_mask_disagreements": 0,
+        "old_known_paths_to_exact_goal": 1,
+        "candidate_free_start_cells": 13,
+        "candidate_known_paths_to_exact_goal": 12
+      }
+    },
+    "start_rejections": {
+      "count": 12,
+      "old_published_center_value": 99,
+      "cell_center_distance_m": [
+        0.254951,
+        0.269258
+      ],
+      "freed_before_and_after": 12
+    },
+    "other_failure": {
+      "sim_s": 332.22,
+      "old_published_center_value": 77,
+      "old_known_path_in_both_snapshots": true
+    },
+    "final_next_map": {
+      "event_sim_s": 346.949,
+      "candidate_start_free": true,
+      "candidate_known_path": false
+    },
+    "collision_squares_at_13_failure_poses": {
+      "local_current_min_separation_lower_bound_m": 0.00099,
+      "local_candidate_min_separation_lower_bound_m": 0.02099,
+      "global_candidate_overlapping_cell_count_range": [
+        2,
+        4
+      ]
+    },
+    "limitation": "Published snapshots bracket server observations. Connectivity is an offline feasibility check; it does not reproduce Smac timing, DWB closed-loop motion, or a full-run safety outcome."
+  }
+}

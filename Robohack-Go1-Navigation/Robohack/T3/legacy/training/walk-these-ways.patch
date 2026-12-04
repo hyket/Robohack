@@ -1,0 +1,1762 @@
+diff --git a/go1_gym/envs/base/legged_robot.py b/go1_gym/envs/base/legged_robot.py
+index f62ed78..3a1938b 100755
+--- a/go1_gym/envs/base/legged_robot.py
++++ b/go1_gym/envs/base/legged_robot.py
+@@ -921,9 +921,8 @@ class LeggedRobot(BaseTask):
+ 
+         if self.cfg.domain_rand.randomize_lag_timesteps:
+             self.lag_buffer = self.lag_buffer[1:] + [actions_scaled.clone()]
+-            self.joint_pos_target = self.lag_buffer[0] + self.default_dof_pos
+-        else:
+-            self.joint_pos_target = actions_scaled + self.default_dof_pos
++            actions_scaled = self.lag_buffer[0]
++        self._set_joint_pos_target(actions_scaled + self.default_dof_pos)
+ 
+         control_type = self.cfg.control.control_type
+ 
+@@ -945,6 +944,9 @@ class LeggedRobot(BaseTask):
+         torques = torques * self.motor_strengths
+         return torch.clip(torques, -self.torque_limits, self.torque_limits)
+ 
++    def _set_joint_pos_target(self, target):
++        self.joint_pos_target = target
++
+     def _reset_dofs(self, env_ids, cfg):
+         """ Resets DOF position and velocities of selected environmments
+         Positions are randomly selected within 0.5:1.5 x default positions.
+@@ -1707,7 +1709,8 @@ class LeggedRobot(BaseTask):
+             # create a grid of robots
+             num_cols = np.floor(np.sqrt(len(env_ids)))
+             num_rows = np.ceil(self.num_envs / num_cols)
+-            xx, yy = torch.meshgrid(torch.arange(num_rows), torch.arange(num_cols))
++            xx, yy = torch.meshgrid(torch.arange(num_rows, device=self.device),
++                                     torch.arange(num_cols, device=self.device))
+             spacing = cfg.env.env_spacing
+             self.env_origins[env_ids, 0] = spacing * xx.flatten()[:len(env_ids)]
+             self.env_origins[env_ids, 1] = spacing * yy.flatten()[:len(env_ids)]
+diff --git a/go1_gym/envs/go1/t3_course_reward.py b/go1_gym/envs/go1/t3_course_reward.py
+new file mode 100644
+index 0000000..00a6347
+--- /dev/null
++++ b/go1_gym/envs/go1/t3_course_reward.py
+@@ -0,0 +1,37 @@
++"""Pure reward math for the T3 pilot v2 course-tracking term.
++
++Deliberately free of isaacgym imports so it can be unit-tested on CPU
++without the Isaac Gym runtime (see T3/test_pilot_v2.py in Robohack).
++"""
++
++import torch
++
++
++def course_tracking_penalty(error_mps, sigma=0.25):
++    """Per-step cost in [0, 1) for tracking error along the initial course.
++
++    Shape exp(-e^2/sigma) mirrors the upstream CoRLRewards tracking_lin_vel
++    bonus (exp(-lin_vel_error / tracking_sigma) with tracking_sigma = 0.25):
++    the environment subtracts ``1 - exp(-e^2/sigma)`` scaled by the step
++    weight, so zero error costs exactly 0, the cost grows monotonically with
++    |error|, and it saturates below 1 — unlike a bare quadratic, a large
++    slip can never dominate the bounded positive terms under the Ji22
++    exp-clipping of the reward container. A quadratic would also reward
++    creeping toward the command far more weakly in the 0.1–0.6 m/s band
++    where errors of interest are ~0.1–0.3 m/s; exp(-e^2/0.25) is already
++    down to 0.96/0.85/0.64 at 0.1/0.2/0.3 m/s.
++    """
++    return 1.0 - torch.exp(-torch.square(error_mps) / sigma)
++
++
++def course_tracking_bonus(error_mps, sigma=0.25):
++    """Per-step bonus in (0, 1] for tracking error along the initial course.
++
++    Design-matrix variant (D2/D4/D6/D9): the upstream exp(-e^2/sigma) shape
++    restored on COURSE-frame speed instead of the body x-axis. As a positive
++    reward term it is never subtracted after the Ji22 exp-clipping, so the
++    reward keeps a positive walking incentive while still preferring the
++    commanded speed. Complementary to ``course_tracking_penalty``:
++    bonus + penalty == 1 for the same error and sigma.
++    """
++    return torch.exp(-torch.square(error_mps) / sigma)
+diff --git a/go1_gym/envs/go1/t3_forward_env.py b/go1_gym/envs/go1/t3_forward_env.py
+new file mode 100644
+index 0000000..122009e
+--- /dev/null
++++ b/go1_gym/envs/go1/t3_forward_env.py
+@@ -0,0 +1,280 @@
++from math import radians, sin
++
++import isaacgym
++assert isaacgym
++from isaacgym.torch_utils import quat_apply
++import torch
++
++from go1_gym.envs.base.legged_robot import LeggedRobot
++from go1_gym.envs.go1.t3_course_reward import course_tracking_bonus, course_tracking_penalty
++from go1_gym.envs.go1.velocity_tracking import VelocityTrackingEasyEnv
++
++
++class T3ForwardEnv(VelocityTrackingEasyEnv):
++    # Same command and per-joint targets as the Robohack T3 Participant.
++    TROT = (0, 0, 0, 0, 3, 0.5, 0, 0, 0.5, 0.08, 0, 0, 0.33, 0.40, 0)
++    JOINT_LIMITS = {"hip": (-0.863, 0.863), "thigh": (-0.686, 4.501), "calf": (-2.818, -0.888)}
++    TARGET_INTERVAL = 0.010
++    MAX_TARGET_STEP = radians(5.0) - 0.001
++    PASSIVE_DAMPING = {"hip": 1.0, "thigh": 2.0, "calf": 2.0}
++    LATERAL_ERROR_SCALE_M = 0.60
++    HEADING_ERROR_SCALE_RAD = radians(20)
++    # exp(-e^2/sigma) scale matching the upstream CoRLRewards tracking_sigma.
++    COURSE_TRACKING_SIGMA = 0.25
++    VALIDATION_SPEED_MPS = 0.60
++    VALIDATION_WARMUP_S = 1.5
++    VALIDATION_HORIZON_S = 12.0
++    VALIDATION_DISTANCE_M = 3.0
++    VALIDATION_FALL_S = 0.5
++    # Design-matrix course term placements (WTW_COURSE_REWARD_MODE):
++    #   post_clip  - pilot v2: subtract 1-exp(-e^2/sigma) from rew_buf AFTER the
++    #                Ji22 exp-clipping (kept for reproducibility; the review
++    #                showed this penalty lands ~20x stronger than its nominal
++    #                weight because it sits outside sigma_rew_neg scaling).
++    #   pre_clip   - D1: negative reward-scale term, enters rew_buf_neg BEFORE
++    #                clipping; with only_positive_rewards=True (upstream base)
++    #                the total is clipped at zero instead of exp-compressed.
++    #   bonus      - D2/D4/D6/D9: positive reward-scale term exp(-e^2/sigma)
++    #                on course-frame speed; never subtracted post-clipping.
++    #   off        - no course term (weight 0 has the same effect).
++    COURSE_REWARD_MODES = ("post_clip", "pre_clip", "bonus", "off")
++
++    def __init__(self, *args, straightness_weight=0.0, course_tracking_weight=0.0,
++                 course_reward_mode="post_clip", course_tracking_sigma=None,
++                 straightness_pre_clip=False, command_curriculum_iters=0,
++                 command_curriculum_min=None, **kwargs):
++        self.straightness_weight = straightness_weight
++        self.course_tracking_weight = course_tracking_weight
++        if course_reward_mode not in self.COURSE_REWARD_MODES:
++            raise ValueError(f"Unknown course reward mode {course_reward_mode!r}; "
++                             f"expected one of {self.COURSE_REWARD_MODES}")
++        self.course_reward_mode = course_reward_mode
++        self.course_tracking_sigma = (self.COURSE_TRACKING_SIGMA if course_tracking_sigma is None
++                                      else course_tracking_sigma)
++        if not (self.course_tracking_sigma > 0):
++            raise ValueError("course_tracking_sigma must be positive")
++        self.straightness_pre_clip = straightness_pre_clip
++        if command_curriculum_iters < 0:
++            raise ValueError("command_curriculum_iters must be non-negative")
++        self.command_curriculum_iters = command_curriculum_iters
++        self.command_curriculum_min = command_curriculum_min
++        if command_curriculum_iters and command_curriculum_min is None:
++            raise ValueError("command curriculum requires a warmup minimum speed")
++        self.command_warmup_active = False
++        self.validation_active = False
++        # Forward command captured BEFORE LeggedRobot.step resamples commands.
++        self._step_forward_command = None
++        super().__init__(*args, **kwargs)
++
++    def _init_command_distribution(self, env_ids):
++        # Fixed commands sampled directly on the simulation device.
++        self.env_command_bins = torch.zeros(self.num_train_envs, device=self.device)
++        self.trot_command = torch.tensor(self.TROT, dtype=torch.float32, device=self.device)
++
++    def _call_train_eval(self, func, env_ids):
++        if self.num_eval_envs and func in (self._get_env_origins, self._reset_dofs, self._reset_root_states):
++            # The two groups share the plane and reset parameters. Set each indexed state tensor once per step.
++            if len(env_ids):
++                return func(env_ids, self.cfg)
++            return None
++        return super()._call_train_eval(func, env_ids)
++
++    def _resample_commands(self, env_ids):
++        if len(env_ids) == 0:
++            return
++        low, high = self.cfg.commands.lin_vel_x
++        if self.command_warmup_active and self.command_curriculum_min is not None:
++            # D5 curriculum warmup: sample only the fast half of the band so the
++            # policy keeps its walking incentive before the low-speed commands
++            # are introduced. Eval lanes always keep the validation command.
++            low = max(low, min(self.command_curriculum_min, high))
++        self.commands[env_ids] = self.trot_command
++        forward = torch.rand(len(env_ids), device=self.device) * (high - low) + low
++        if self.num_eval_envs:
++            forward.masked_fill_(env_ids >= self.num_train_envs, self.VALIDATION_SPEED_MPS)
++        self.commands[env_ids, 0] = forward
++        for values in self.command_sums.values():
++            values[env_ids] = 0
++
++    def _process_dof_props(self, props, env_id):
++        props["damping"][:] = [self.PASSIVE_DAMPING[name.split("_")[1]] for name in self.dof_names]
++        return super()._process_dof_props(props, env_id)
++
++    def _init_buffers(self):
++        super()._init_buffers()
++        self.course_origin_xy = torch.empty_like(self.base_pos[:, :2])
++        self.course_forward_xy = torch.empty_like(self.course_origin_xy)
++        self.straightness_step_weight = self.straightness_weight * self.dt
++        # LeggedRobot scales every nonzero reward_scales entry by dt (0.02 s), so the
++        # course term uses the same per-step units as the upstream tracking bonus:
++        # WTW_BODY_TRACKING_WEIGHT=0 makes it a drop-in replacement for that bonus.
++        self.course_step_weight = self.course_tracking_weight * self.dt
++        if self.command_curriculum_iters and self.command_curriculum_min is not None:
++            self.command_warmup_active = self.command_curriculum_min > self.cfg.commands.lin_vel_x[0]
++        # Look up limits by joint name so they follow the Isaac Gym DOF order.
++        limits = [self.JOINT_LIMITS[name.split("_")[1]] for name in self.dof_names]
++        self.target_lower, self.target_upper = torch.tensor(limits, device=self.device).T
++        self.target_ticks = round(self.TARGET_INTERVAL / self.sim_params.dt)
++        if self.target_ticks < 1 or abs(self.target_ticks * self.sim_params.dt - self.TARGET_INTERVAL) > 1e-6:
++            raise ValueError("The physics timestep must evenly divide the 10 ms target interval")
++        if self.cfg.control.decimation % self.target_ticks != 0:
++            raise ValueError("The policy period must be a multiple of the target interval")
++
++    def _prepare_reward_function(self):
++        super()._prepare_reward_function()
++        # Design-matrix variants register the course/straightness terms as real
++        # reward-scale entries AFTER the base preparation: the base has already
++        # multiplied every cfg scale by dt, so register these with dt applied
++        # once, then append them to the reward loop. They then flow through
++        # rew_buf_pos/rew_buf_neg, i.e. BEFORE the Ji22 exp-clipping or the
++        # only_positive_rewards clip — unlike pilot v2's post-hoc rew_buf.sub_,
++        # which landed outside sigma_rew_neg scaling (~20x stronger than the
++        # nominal weight). Registering here also creates the episode/command
++        # sum ledgers the base loop writes for every reward name.
++        if self.course_tracking_weight:
++            if self.course_reward_mode == "pre_clip":
++                scale = -self.course_tracking_weight * self.dt
++            elif self.course_reward_mode == "bonus":
++                scale = self.course_tracking_weight * self.dt
++            else:
++                scale = 0.0
++            if scale:
++                self._register_reward_scale("course_tracking", scale, self._reward_course_tracking)
++        if self.straightness_weight and self.straightness_pre_clip:
++            self._register_reward_scale("straightness", -self.straightness_weight * self.dt,
++                                        self._reward_straightness)
++
++    def _register_reward_scale(self, name, scale, function):
++        self.reward_scales[name] = scale
++        self.reward_names.append(name)
++        self.reward_functions.append(function)
++        for ledger in (self.episode_sums, self.episode_sums_eval, self.command_sums):
++            ledger[name] = torch.zeros(self.num_envs, dtype=torch.float, device=self.device,
++                                       requires_grad=False)
++        self.episode_sums_eval[name][:] = -1.0
++
++    def _course_forward_error(self):
++        # Score against the command captured BEFORE LeggedRobot.step resampled
++        # commands: on resampling steps self.commands already holds the NEXT
++        # command while the robot acted on the previous one.
++        command = self._step_forward_command
++        if command is None:
++            command = self.commands[:, 0]
++        return self.course_forward_velocity - command
++
++    def _reward_course_tracking(self):
++        """Per-step course-speed term, called through the reward-scale loop.
++
++        Returns a POSITIVE magnitude in [0, 1]; the registered scale carries
++        the sign and the dt factor:
++          bonus    -> +weight*dt * exp(-e^2/sigma)      (reward, max at e=0)
++          pre_clip -> -weight*dt * (1-exp(-e^2/sigma))  (penalty, max at |e| large)
++        Keeping the raw term positive avoids a double negative (negative scale
++        times a negative raw would flip the penalty into a bonus).
++        """
++        bonus = course_tracking_bonus(self._course_forward_error(), self.course_tracking_sigma)
++        if self.course_reward_mode == "bonus":
++            return bonus
++        return 1.0 - bonus
++
++    def _straightness_cost(self):
++        lateral_sq = (self.lateral_offset / self.LATERAL_ERROR_SCALE_M).square()
++        heading_sq = (self.heading_error / self.HEADING_ERROR_SCALE_RAD).square()
++        # Average two bounded x²/(1+x²) costs; in [0, 1).
++        return 1 - 0.5 * (1 / (1 + lateral_sq) + 1 / (1 + heading_sq))
++
++    def _reward_straightness(self):
++        # Positive cost in [0, 1); the registered scale is negative, so the
++        # product is a penalty. Returning -cost here would double-negate.
++        return self._straightness_cost()
++
++    def reset_idx(self, env_ids):
++        super().reset_idx(env_ids)
++        self.joint_pos_target[env_ids] = self.default_dof_pos
++        if len(env_ids):
++            # Upstream reset_idx has written the new pose to root_states.
++            self.course_origin_xy[env_ids] = self.root_states[env_ids, :2]
++            forward = quat_apply(self.root_states[env_ids, 3:7], self.forward_vec[env_ids])
++            self.course_forward_xy[env_ids] = torch.nn.functional.normalize(forward[:, :2], dim=1)
++
++    def compute_reward(self):
++        # Course geometry must exist BEFORE the base reward loop: registered
++        # course/straightness reward-scale terms read lateral_offset,
++        # heading_error and course_forward_velocity.
++        displacement = self.base_pos[:, :2] - self.course_origin_xy
++        heading = quat_apply(self.base_quat, self.forward_vec)[:, :2]
++        course_x, course_y = self.course_forward_xy.unbind(dim=1)
++        self.lateral_offset = course_x * displacement[:, 1] - course_y * displacement[:, 0]
++        self.heading_error = torch.atan2(course_x * heading[:, 1] - course_y * heading[:, 0],
++                                         course_x * heading[:, 0] + course_y * heading[:, 1])
++        self.course_forward_velocity = (self.root_states[:, 7:9] * self.course_forward_xy).sum(dim=1)
++        # The base loop adds the clipped total to episode_sums["total"] itself;
++        # post-hoc terms below subtract from both buffers explicitly.
++        super().compute_reward()
++        if self.validation_active:
++            evaluation = slice(self.num_train_envs, None)
++            gravity = self.projected_gravity[evaluation]
++            roll = torch.atan2(-gravity[:, 1], -gravity[:, 2]).abs()
++            self.validation_unstable = ((self.base_pos[evaluation, 2] < 0.16)
++                                        | (gravity[:, 0].abs() > sin(radians(50)))
++                                        | (roll > radians(50)))
++            self.validation_forward = (displacement[evaluation] * self.course_forward_xy[evaluation]).sum(dim=1)
++        if self.straightness_step_weight and not self.straightness_pre_clip:
++            penalty = self._straightness_cost() * self.straightness_step_weight
++            self.rew_buf.sub_(penalty)
++            self.episode_sums["total"].sub_(penalty)
++        if self.course_tracking_weight and self.course_reward_mode == "post_clip":
++            # Speed error along the initial course, not the body x-axis: pilot v1
++            # showed body-frame tracking lets curved gaits satisfy the command.
++            # exp(-e²/σ) shape matches the upstream tracking bonus (bounded, zero cost at e=0).
++            penalty = course_tracking_penalty(self._course_forward_error(),
++                                              self.course_tracking_sigma) * self.course_step_weight
++            self.rew_buf.sub_(penalty)
++            self.episode_sums["total"].sub_(penalty)
++
++    def set_command_warmup(self, active):
++        """D5 curriculum switch: while active, training commands are sampled
++        from [command_curriculum_min, max] instead of the full band."""
++        self.command_warmup_active = bool(active) and self.command_curriculum_min is not None
++
++    def check_termination(self):
++        super().check_termination()
++        if self.validation_active:
++            # Continue measuring the same evaluation episode even when the training task would reset it.
++            self.reset_buf[self.num_train_envs:] = False
++
++    def begin_validation(self):
++        super()._randomize_gravity(torch.zeros_like(self.gravities[0]))
++        self.validation_active = True
++
++    def _randomize_gravity(self, external_force=None):
++        if not self.validation_active:
++            super()._randomize_gravity(external_force)
++
++    def _set_joint_pos_target(self, target):
++        if self.target_substep % self.target_ticks == 0:
++            valid = torch.isfinite(target).all(dim=1, keepdim=True)
++            target = torch.clamp(target, self.target_lower, self.target_upper)
++            delta = (target - self.joint_pos_target).clamp(-self.MAX_TARGET_STEP, self.MAX_TARGET_STEP)
++            self.joint_pos_target = torch.where(valid, self.joint_pos_target + delta, self.joint_pos_target)
++        self.target_substep += 1
++
++    def step(self, actions):
++        self.target_substep = 0
++        self.extras.pop("train/episode", None)
++        forward_command = self.commands[:, 0].clone()
++        # LeggedRobot.step resamples commands before compute_reward runs; keep
++        # the command that was in effect for THIS step so the course-tracking
++        # penalty scores the acted-on command, not the next one.
++        self._step_forward_command = forward_command
++        obs, privileged_obs, reward, done, info = LeggedRobot.step(self, actions)
++        # Keep rollout data on the simulation device. The command may have changed in reset_idx.
++        info.update(privileged_obs=privileged_obs, env_bins=self.env_command_bins,
++                    time_outs=self.time_out_buf[:self.num_train_envs],
++                    forward_velocity=self.base_lin_vel[:, 0], forward_command=forward_command,
++                    lateral_offset=self.lateral_offset, heading_error=self.heading_error,
++                    course_forward_velocity=self.course_forward_velocity,
++                    course_tracking_weight=self.course_tracking_weight,
++                    course_reward_mode=self.course_reward_mode,
++                    command_warmup_active=self.command_warmup_active)
++        return obs, reward, done, info
+diff --git a/go1_gym_learn/ppo_cse/__init__.py b/go1_gym_learn/ppo_cse/__init__.py
+index f1b0bdd..ea94c4d 100755
+--- a/go1_gym_learn/ppo_cse/__init__.py
++++ b/go1_gym_learn/ppo_cse/__init__.py
+@@ -59,13 +59,71 @@ class RunnerArgs(PrefixProto, cli=False):
+     resume_curriculum = True
+ 
+ 
++@torch.no_grad()
++def validation_rollout(env, actor, seed, device):
++    device = torch.device(device)
++    torch.random.default_generator.manual_seed(seed)
++    if device.type == "cuda":
++        with torch.cuda.device(device):
++            torch.cuda.manual_seed(seed)
++    actor.eval()
++    # A fresh validation process owns this simulator for the duration of the rollout.
++    env.begin_validation()
++    env.reset()
++    return _measure_validation_episodes(env, env.get_observations(), actor, device)
++
++
++def _measure_validation_episodes(env, observations, actor, device):
++    lanes = slice(env.num_train_envs, None)
++    actions = torch.zeros((env.num_envs, env.num_actions), device=device)
++    arrival = torch.zeros(env.num_eval_envs, dtype=torch.long, device=device)
++    unstable_steps = torch.zeros_like(arrival)
++    failed = torch.zeros_like(arrival, dtype=torch.bool)
++    max_lateral = torch.zeros_like(arrival, dtype=torch.float)
++    max_heading = torch.zeros_like(max_lateral)
++    warmup_steps = round(env.VALIDATION_WARMUP_S / env.dt)
++    scoring_steps = round(env.VALIDATION_HORIZON_S / env.dt)
++    fall_steps = round(env.VALIDATION_FALL_S / env.dt)
++    for step in range(1, warmup_steps + scoring_steps + 1):
++        # Match act_student's mean action while keeping inference and metrics on the simulation device.
++        history = observations["obs_history"][lanes].to(device)
++        latent = actor.adaptation_module(history)
++        actions[lanes] = actor.actor_body(torch.cat((history, latent), dim=-1))
++        observations, _, _, info = env.step(actions)
++        forward, lateral, heading = env.validation_forward, info["lateral_offset"][lanes], info["heading_error"][lanes]
++        valid = torch.isfinite(forward) & torch.isfinite(lateral) & torch.isfinite(heading)
++        unstable_steps = torch.where(env.validation_unstable, unstable_steps + 1, 0)
++        failed |= (arrival == 0) & (~valid | (unstable_steps >= fall_steps))
++        if step == warmup_steps:
++            forward_start = forward.clone()
++            lateral_start = lateral.clone()
++        if step <= warmup_steps:
++            continue
++        active = ~failed & (arrival == 0)
++        max_lateral = torch.where(active, torch.maximum(max_lateral, (lateral - lateral_start).abs()), max_lateral)
++        max_heading = torch.where(active, torch.maximum(max_heading, heading.abs()), max_heading)
++        reached = active & ((forward - forward_start) >= env.VALIDATION_DISTANCE_M)
++        arrival[reached] = step - warmup_steps
++        if step % 25 == 0 and not (~failed & (arrival == 0)).any():
++            break
++
++    return [
++        dict(status="success" if steps else "fall" if fall else "timeout",
++             time_to_3m_s=steps * env.dt if steps else None,
++             max_cross_track_m=lateral, max_heading_deviation_deg=heading)
++        for steps, fall, lateral, heading in torch.stack(
++            (arrival, failed, max_lateral, torch.rad2deg(max_heading)), dim=1).tolist()
++    ]
++
++
+ class Runner:
+ 
+-    def __init__(self, env, device='cpu'):
++    def __init__(self, env, device='cpu', init_weights=None, checkpoint_dir=None):
+         from .ppo import PPO
+ 
+         self.device = device
+         self.env = env
++        self.checkpoint_dir = checkpoint_dir
+ 
+         actor_critic = ActorCritic(self.env.num_obs,
+                                       self.env.num_privileged_obs,
+@@ -73,7 +131,10 @@ class Runner:
+                                       self.env.num_actions,
+                                       ).to(self.device)
+ 
+-        if RunnerArgs.resume:
++        if init_weights is not None:
++            weights = torch.load(init_weights, map_location="cpu")
++            actor_critic.load_state_dict(weights)
++        elif RunnerArgs.resume:
+             # load pretrained weights from resume_path
+             from ml_logger import ML_Logger
+             loader = ML_Logger(root="http://escher.csail.mit.edu:8080",
+@@ -101,22 +162,32 @@ class Runner:
+         self.tot_time = 0
+         self.current_learning_iteration = 0
+         self.last_recording_it = 0
++        self.last_valid_checkpoint = None
++        self.rejected_checkpoint = None
++        self.init_weights = init_weights
+ 
+         self.env.reset()
+ 
+-    def learn(self, num_learning_iterations, init_at_random_ep_len=False, eval_freq=100, curriculum_dump_freq=500, eval_expert=False):
++    def learn(self, num_learning_iterations, init_at_random_ep_len=False, eval_freq=100,
++              curriculum_dump_freq=500, eval_expert=False, iteration_callback=None, validation=None,
++              kl_stop_report=None):
+         from ml_logger import logger
+         # initialize writer
+         assert logger.prefix, "you will overwrite the entire instrument server"
+ 
+         logger.start('start', 'epoch', 'episode', 'run', 'step')
+ 
++        if validation is not None:
++            if self.checkpoint_dir is None:
++                raise ValueError("Validation requires a checkpoint directory")
++            self._validate_checkpoint(validation, self.current_learning_iteration)
++
+         if init_at_random_ep_len:
+-            self.env.episode_length_buf = torch.randint_like(self.env.episode_length_buf,
+-                                                             high=int(self.env.max_episode_length))
++            self.env.episode_length_buf.random_(int(self.env.max_episode_length))
+ 
+         # split train and test envs
+         num_train_envs = self.env.num_train_envs
++        has_eval_envs = num_train_envs < self.env.num_envs
+ 
+         obs_dict = self.env.get_observations()  # TODO: check, is this correct on the first step?
+         obs, privileged_obs, obs_history = obs_dict["obs"], obs_dict["privileged_obs"], obs_dict["obs_history"]
+@@ -131,21 +202,33 @@ class Runner:
+         cur_reward_sum = torch.zeros(self.env.num_envs, dtype=torch.float, device=self.device)
+         cur_episode_length = torch.zeros(self.env.num_envs, dtype=torch.float, device=self.device)
+ 
++        rollout_stats = None
++        course_stats = None
++        cuda_timing = iteration_callback is not None and torch.device(self.device).type == "cuda"
++        if iteration_callback is not None:
++            # Record rewards, measured forward speed and commanded speed on-device.
++            rollout_stats = torch.empty((3, self.num_steps_per_env, num_train_envs), device=self.device)
++            course_stats = torch.empty_like(rollout_stats)
++
+         tot_iter = self.current_learning_iteration + num_learning_iterations
++        learn_start = time.perf_counter()
+         for it in range(self.current_learning_iteration, tot_iter):
+-            start = time.time()
++            start = time.perf_counter()
++            velocity_samples = 0
++            course_samples = 0
+             # Rollout
+             with torch.inference_mode():
+                 for i in range(self.num_steps_per_env):
+-                    actions_train = self.alg.act(obs[:num_train_envs], privileged_obs[:num_train_envs],
+-                                                 obs_history[:num_train_envs])
+-                    if eval_expert:
+-                        actions_eval = self.alg.actor_critic.act_teacher(obs_history[num_train_envs:],
+-                                                                         privileged_obs[num_train_envs:])
+-                    else:
+-                        actions_eval = self.alg.actor_critic.act_student(obs_history[num_train_envs:])
+-                    ret = self.env.step(torch.cat((actions_train, actions_eval), dim=0))
+-                    obs_dict, rewards, dones, infos = ret
++                    actions = self.alg.act(obs[:num_train_envs], privileged_obs[:num_train_envs],
++                                           obs_history[:num_train_envs])
++                    if has_eval_envs:
++                        if eval_expert:
++                            actions_eval = self.alg.actor_critic.act_teacher(obs_history[num_train_envs:],
++                                                                            privileged_obs[num_train_envs:])
++                        else:
++                            actions_eval = self.alg.actor_critic.act_student(obs_history[num_train_envs:])
++                        actions = torch.cat((actions, actions_eval), dim=0)
++                    obs_dict, rewards, dones, infos = self.env.step(actions)
+                     obs, privileged_obs, obs_history = obs_dict["obs"], obs_dict["privileged_obs"], obs_dict[
+                         "obs_history"]
+ 
+@@ -153,6 +236,19 @@ class Runner:
+                         self.device), obs_history.to(self.device), rewards.to(self.device), dones.to(self.device)
+                     self.alg.process_env_step(rewards[:num_train_envs], dones[:num_train_envs], infos)
+ 
++                    if rollout_stats is not None:
++                        rollout_stats[0, i].copy_(rewards[:num_train_envs])
++                        if "forward_velocity" in infos and "forward_command" in infos:
++                            rollout_stats[1, velocity_samples].copy_(infos["forward_velocity"][:num_train_envs])
++                            rollout_stats[2, velocity_samples].copy_(infos["forward_command"][:num_train_envs])
++                            velocity_samples += 1
++                        if "course_forward_velocity" in infos:
++                            course_stats[0, course_samples].copy_(infos["lateral_offset"][:num_train_envs])
++                            course_stats[1, course_samples].copy_(infos["heading_error"][:num_train_envs])
++                            forward_error = infos["course_forward_velocity"] - infos["forward_command"]
++                            course_stats[2, course_samples].copy_(forward_error[:num_train_envs])
++                            course_samples += 1
++
+                     if 'train/episode' in infos:
+                         with logger.Prefix(metrics="train/episode"):
+                             logger.store_metrics(**infos['train/episode'])
+@@ -183,11 +279,9 @@ class Runner:
+                     if 'curriculum/distribution' in infos:
+                         distribution = infos['curriculum/distribution']
+ 
+-                stop = time.time()
+-                collection_time = stop - start
+-
+-                # Learning step
+-                start = stop
++                if cuda_timing:
++                    torch.cuda.synchronize(self.device)
++                rollout_end = time.perf_counter()
+                 self.alg.compute_returns(obs_history[:num_train_envs], privileged_obs[:num_train_envs])
+ 
+                 if it % curriculum_dump_freq == 0:
+@@ -202,11 +296,11 @@ class Runner:
+                                          path=f"curriculum/distribution.pkl", append=True)
+ 
+             mean_value_loss, mean_surrogate_loss, mean_adaptation_module_loss, mean_decoder_loss, mean_decoder_loss_student, mean_adaptation_module_test_loss, mean_decoder_test_loss, mean_decoder_test_loss_student = self.alg.update()
+-            stop = time.time()
+-            learn_time = stop - start
++            if cuda_timing:
++                torch.cuda.synchronize(self.device)
++            update_end = time.perf_counter()
+ 
+             logger.store_metrics(
+-                # total_time=learn_time - collection_time,
+                 time_elapsed=logger.since('start'),
+                 time_iter=logger.split('epoch'),
+                 adaptation_loss=mean_adaptation_module_loss,
+@@ -222,57 +316,157 @@ class Runner:
+             if RunnerArgs.save_video_interval:
+                 self.log_video(it)
+ 
+-            self.tot_timesteps += self.num_steps_per_env * self.env.num_envs
+-            if logger.every(RunnerArgs.log_freq, "iteration", start_on=1):
+-                # if it % Config.log_freq == 0:
++            env_steps = self.num_steps_per_env * num_train_envs
++            self.tot_timesteps += env_steps
++            if iteration_callback is not None:
++                iteration_seconds = update_end - start
++                means = {"reward_mean": rollout_stats[0].mean()}
++                if velocity_samples:
++                    velocities = rollout_stats[1, :velocity_samples]
++                    commands = rollout_stats[2, :velocity_samples]
++                    means.update(forward_velocity_mps=velocities.mean(),
++                                 commanded_forward_velocity_mps=commands.mean(),
++                                 forward_velocity_rmse_mps=(velocities - commands).square().mean().sqrt())
++                if course_samples:
++                    lateral_abs = course_stats[0, :course_samples].abs()
++                    means.update(lateral_offset_mae_m=lateral_abs.mean(),
++                                 lateral_offset_max_abs_m=lateral_abs.max(),
++                                 heading_error_mae_deg=torch.rad2deg(course_stats[1, :course_samples].abs().mean()),
++                                 course_forward_velocity_rmse_mps=course_stats[2, :course_samples].square().mean().sqrt())
++                # Transfer aggregate values together, once per iteration.
++                stats = dict(zip(means, torch.stack(tuple(means.values())).tolist()))
++                iteration_callback(dict(iteration=it + 1, elapsed_seconds=update_end - learn_start,
++                                        iteration_seconds=iteration_seconds, collection_seconds=rollout_end - start,
++                                        update_seconds=update_end - rollout_end, env_steps_total=self.tot_timesteps,
++                                        env_steps_per_second=env_steps / iteration_seconds,
++                                        policy_learning_rate=self.alg.optimizer.param_groups[0]["lr"],
++                                        value_loss=mean_value_loss, surrogate_loss=mean_surrogate_loss,
++                                        adaptation_loss=mean_adaptation_module_loss,
++                                        adaptation_test_loss=mean_adaptation_module_test_loss, **stats,
++                                        **getattr(self.alg, "last_update_metrics", {})))
++            if logger.every(RunnerArgs.log_freq, "iteration", start_on=1) or it == tot_iter - 1:
+                 logger.log_metrics_summary(key_values={"timesteps": self.tot_timesteps, "iterations": it})
+                 logger.job_running()
+ 
+-            if it % RunnerArgs.save_interval == 0:
+-                with logger.Sync():
+-                    logger.torch_save(self.alg.actor_critic.state_dict(), f"checkpoints/ac_weights_{it:06d}.pt")
+-                    logger.duplicate(f"checkpoints/ac_weights_{it:06d}.pt", f"checkpoints/ac_weights_last.pt")
+-
+-                    path = './tmp/legged_data'
+-
+-                    os.makedirs(path, exist_ok=True)
+-
+-                    adaptation_module_path = f'{path}/adaptation_module_latest.jit'
+-                    adaptation_module = copy.deepcopy(self.alg.actor_critic.adaptation_module).to('cpu')
+-                    traced_script_adaptation_module = torch.jit.script(adaptation_module)
+-                    traced_script_adaptation_module.save(adaptation_module_path)
+-
+-                    body_path = f'{path}/body_latest.jit'
+-                    body_model = copy.deepcopy(self.alg.actor_critic.actor_body).to('cpu')
+-                    traced_script_body_module = torch.jit.script(body_model)
+-                    traced_script_body_module.save(body_path)
+-
+-                    logger.upload_file(file_path=adaptation_module_path, target_path=f"checkpoints/", once=False)
+-                    logger.upload_file(file_path=body_path, target_path=f"checkpoints/", once=False)
+-
+-            self.current_learning_iteration += num_learning_iterations
+-
++            self.current_learning_iteration = it + 1
++
++            if getattr(self.alg, "reference_kl_stop", False):
++                # Hard accumulated-KL gate: stop the whole run, not just this epoch.
++                # The gate is checked AFTER the update, so this iteration's weights
++                # already drifted past the anchor: keep them for audit, but clearly
++                # REJECTED — they must never be handed out as the valid "last".
++                checkpoint, last_valid, restored = self._save_rejected_checkpoint(it + 1)
++                if kl_stop_report is not None:
++                    kl_stop_report(dict(iteration=it + 1, reason="reference_kl_max_exceeded",
++                                        reference_kl=self.alg.last_reference_kl,
++                                        reference_kl_max=self.alg.reference_kl_max,
++                                        rejected_checkpoint=str(checkpoint) if checkpoint is not None else None,
++                                        last_valid_checkpoint=str(last_valid) if last_valid is not None else None,
++                                        init_weights=str(self.init_weights) if self.init_weights is not None else None,
++                                        last_export_restored=restored))
++                return
++
++            if validation is None:
++                if (it + 1) % RunnerArgs.save_interval == 0 or it == tot_iter - 1:
++                    self._save_checkpoint(it + 1)
++            elif (it + 1) % validation.every == 0 or it == tot_iter - 1:
++                if self._validate_checkpoint(validation, it + 1):
++                    break
++            elif (it + 1) % RunnerArgs.save_interval == 0:
++                self._save_numbered_checkpoint(it + 1)
++
++        if validation is not None:
++            selected = self.checkpoint_dir / validation.selected_checkpoint(self.current_learning_iteration)
++            self.alg.actor_critic.load_state_dict(torch.load(selected, map_location="cpu"))
++            self._export_local_checkpoint(selected)
++
++    def _validate_checkpoint(self, validation, iteration):
++        checkpoint = self._save_numbered_checkpoint(iteration)
++        self.last_valid_checkpoint = checkpoint
++        episodes = validation.evaluate(checkpoint)
++        return episodes is not None and validation.record(iteration, checkpoint.name, episodes)
++
++    def _save_rejected_checkpoint(self, iteration):
++        """Save the KL-rejected weights under an explicit name and keep the
++        exported "last" pointing at the last VALID checkpoint (the state before
++        the offending iteration).  Returns (rejected_path, last_valid_path,
++        last_export_restored)."""
++        self.rejected_checkpoint = None
++        restored = False
++        if self.checkpoint_dir is not None:
++            self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
++            rejected = self.checkpoint_dir / f"ac_weights_rejected_{iteration:06d}.pt"
++            staging = rejected.with_suffix(".tmp")
++            torch.save(self.alg.actor_critic.state_dict(), staging)
++            staging.replace(rejected)
++            self.rejected_checkpoint = rejected
++            if self.last_valid_checkpoint is not None:
++                # Roll the public export back to the pre-drift checkpoint so
++                # ac_weights_last.pt / *_latest.jit never contain rejected weights.
++                self.alg.actor_critic.load_state_dict(
++                    torch.load(self.last_valid_checkpoint, map_location="cpu"))
++                self._export_local_checkpoint(self.last_valid_checkpoint)
++                restored = True
++            else:
++                # Gate tripped before any valid checkpoint existed: do NOT
++                # create ac_weights_last.pt; the report points at init weights.
++                last = self.checkpoint_dir / "ac_weights_last.pt"
++                if last.exists():
++                    last.unlink()
++            return rejected, self.last_valid_checkpoint, restored
++
++        # ml_logger path (no local checkpoint dir): keep the drifted weights
++        # under a rejected name and never publish them as ac_weights_last.pt.
++        filename = f"ac_weights_rejected_{iteration:06d}.pt"
+         with logger.Sync():
+-            logger.torch_save(self.alg.actor_critic.state_dict(), f"checkpoints/ac_weights_{it:06d}.pt")
+-            logger.duplicate(f"checkpoints/ac_weights_{it:06d}.pt", f"checkpoints/ac_weights_last.pt")
+-
+-            path = './tmp/legged_data'
+-
++            logger.torch_save(self.alg.actor_critic.state_dict(), f"checkpoints/{filename}")
++        self.rejected_checkpoint = f"checkpoints/{filename}"
++        return self.rejected_checkpoint, self.last_valid_checkpoint, restored
++
++    def _save_numbered_checkpoint(self, iteration):
++        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
++        checkpoint = self.checkpoint_dir / f"ac_weights_{iteration:06d}.pt"
++        staging = checkpoint.with_suffix(".tmp")
++        torch.save(self.alg.actor_critic.state_dict(), staging)
++        staging.replace(checkpoint)
++        self.last_valid_checkpoint = checkpoint
++        return checkpoint
++
++    def _export_local_checkpoint(self, checkpoint):
++        from shutil import copyfile
++
++        actor_critic = self.alg.actor_critic
++        for name, module in (("adaptation_module", actor_critic.adaptation_module),
++                             ("body", actor_critic.actor_body)):
++            scripted = torch.jit.script(copy.deepcopy(module).eval().cpu())
++            target = self.checkpoint_dir / f"{name}_latest.jit"
++            staging = target.with_suffix(".tmp")
++            scripted.save(str(staging))
++            staging.replace(target)
++        latest = self.checkpoint_dir / "ac_weights_last.pt"
++        staging = latest.with_suffix(".tmp")
++        copyfile(checkpoint, staging)
++        staging.replace(latest)
++
++    def _save_checkpoint(self, iteration):
++        if self.checkpoint_dir is not None:
++            checkpoint = self._save_numbered_checkpoint(iteration)
++            self._export_local_checkpoint(checkpoint)
++            return
++
++        actor_critic = self.alg.actor_critic
++        filename = f"ac_weights_{iteration:06d}.pt"
++        with logger.Sync():
++            logger.torch_save(actor_critic.state_dict(), f"checkpoints/{filename}")
++            logger.duplicate(f"checkpoints/{filename}", "checkpoints/ac_weights_last.pt")
++            path = "./tmp/legged_data"
+             os.makedirs(path, exist_ok=True)
+-
+-            adaptation_module_path = f'{path}/adaptation_module_latest.jit'
+-            adaptation_module = copy.deepcopy(self.alg.actor_critic.adaptation_module).to('cpu')
+-            traced_script_adaptation_module = torch.jit.script(adaptation_module)
+-            traced_script_adaptation_module.save(adaptation_module_path)
+-
+-            body_path = f'{path}/body_latest.jit'
+-            body_model = copy.deepcopy(self.alg.actor_critic.actor_body).to('cpu')
+-            traced_script_body_module = torch.jit.script(body_model)
+-            traced_script_body_module.save(body_path)
+-
+-            logger.upload_file(file_path=adaptation_module_path, target_path=f"checkpoints/", once=False)
+-            logger.upload_file(file_path=body_path, target_path=f"checkpoints/", once=False)
+-
++            for name, module in (("adaptation_module", actor_critic.adaptation_module),
++                                 ("body", actor_critic.actor_body)):
++                scripted = torch.jit.script(copy.deepcopy(module).eval().cpu())
++                export_path = f"{path}/{name}_latest.jit"
++                scripted.save(export_path)
++                logger.upload_file(file_path=export_path, target_path="checkpoints/", once=False)
+ 
+     def log_video(self, it):
+         if it - self.last_recording_it >= RunnerArgs.save_video_interval:
+diff --git a/go1_gym_learn/ppo_cse/ppo.py b/go1_gym_learn/ppo_cse/ppo.py
+index 5fd8375..51393c3 100755
+--- a/go1_gym_learn/ppo_cse/ppo.py
++++ b/go1_gym_learn/ppo_cse/ppo.py
+@@ -1,3 +1,7 @@
++import math
++import os
++from copy import deepcopy
++
+ import torch
+ import torch.nn as nn
+ import torch.optim as optim
+@@ -8,6 +12,7 @@ from params_proto import PrefixProto
+ from go1_gym_learn.ppo_cse import ActorCritic
+ from go1_gym_learn.ppo_cse import RolloutStorage
+ from go1_gym_learn.ppo_cse import caches
++from go1_gym_learn.ppo_cse.t3_kl_guard import reference_kl_exceeded
+ 
+ 
+ class PPO_Args(PrefixProto):
+@@ -30,6 +35,13 @@ class PPO_Args(PrefixProto):
+     selective_adaptation_module_loss = False
+ 
+ 
++def gaussian_kl_mean(source_mean, source_std, target_mean, target_std):
++    log_variance_ratio = 2 * (source_std.log() - target_std.log())
++    mean_shift = (source_mean - target_mean) / target_std
++    kl = 0.5 * (log_variance_ratio.expm1() - log_variance_ratio + mean_shift.square())
++    return kl.sum(dim=-1).mean()
++
++
+ class PPO:
+     actor_critic: ActorCritic
+ 
+@@ -50,6 +62,34 @@ class PPO:
+         self.transition = RolloutStorage.Transition()
+ 
+         self.learning_rate = PPO_Args.learning_rate
++        self.target_kl = float(os.environ.get("WTW_TARGET_KL", "0"))
++        if not math.isfinite(self.target_kl) or self.target_kl < 0:
++            raise ValueError("WTW_TARGET_KL must be finite and nonnegative")
++        self.reference_kl_weight = float(os.environ.get("WTW_REFERENCE_KL_WEIGHT", "0"))
++        if not math.isfinite(self.reference_kl_weight) or self.reference_kl_weight < 0:
++            raise ValueError("WTW_REFERENCE_KL_WEIGHT must be finite and nonnegative")
++        # Hard safety valve: stop the whole run, not just the epoch, once the
++        # accumulated reference KL drifts past this limit (0 disables the gate).
++        self.reference_kl_max = float(os.environ.get("WTW_REFERENCE_KL_MAX", "0"))
++        if not math.isfinite(self.reference_kl_max) or self.reference_kl_max < 0:
++            raise ValueError("WTW_REFERENCE_KL_MAX must be finite and nonnegative")
++        self.reference_policy = None
++        if self.reference_kl_weight > 0 or self.reference_kl_max > 0:
++            # The snapshot is also needed for a pure gate without the soft anchor weight.
++            self.reference_policy = deepcopy(self.actor_critic).eval().requires_grad_(False)
++        self.last_update_steps = 0
++        self.last_kl = None
++        self.last_kl_stopped = False
++        self.last_reference_kl = None
++        self.reference_kl_stop = False
++
++    @property
++    def last_update_metrics(self):
++        return dict(ppo_update_steps=self.last_update_steps,
++                    ppo_kl=self.last_kl,
++                    ppo_kl_stopped=self.last_kl_stopped,
++                    ppo_reference_kl=self.last_reference_kl,
++                    ppo_reference_kl_stop=self.reference_kl_stop)
+ 
+     def init_storage(self, num_envs, num_transitions_per_env, actor_obs_shape, privileged_obs_shape, obs_history_shape,
+                      action_shape):
+@@ -94,7 +134,26 @@ class PPO:
+         last_values = self.actor_critic.evaluate(last_critic_obs, last_critic_privileged_obs).detach()
+         self.storage.compute_returns(last_values, PPO_Args.gamma, PPO_Args.lam)
+ 
++    @torch.no_grad()
++    def _final_reference_kl(self):
++        histories = self.storage.observation_histories[:self.storage.step]
++        if not len(histories):
++            return float("nan")
++        histories = histories.flatten(0, 1)
++        total = 0
++        for batch in histories:
++            self.reference_policy.update_distribution(batch)
++            self.actor_critic.update_distribution(batch)
++            total = total + gaussian_kl_mean(self.reference_policy.action_mean, self.reference_policy.action_std,
++                                             self.actor_critic.action_mean, self.actor_critic.action_std)
++        return (total / len(histories)).item()
++
+     def update(self):
++        self.last_update_steps = 0
++        self.last_kl = None
++        self.last_kl_stopped = False
++        self.last_reference_kl = None
++        reference_kl_sum = 0
+         mean_value_loss = 0
+         mean_surrogate_loss = 0
+         mean_adaptation_module_loss = 0
+@@ -108,10 +167,20 @@ class PPO:
+             old_mu_batch, old_sigma_batch, masks_batch, env_bins_batch in generator:
+ 
+             self.actor_critic.act(obs_history_batch, masks=masks_batch)
+-            actions_log_prob_batch = self.actor_critic.get_actions_log_prob(actions_batch)
+-            value_batch = self.actor_critic.evaluate(obs_history_batch, privileged_obs_batch, masks=masks_batch)
+             mu_batch = self.actor_critic.action_mean
+             sigma_batch = self.actor_critic.action_std
++
++            if self.target_kl > 0:
++                with torch.inference_mode():
++                    # Exact KL(rollout || current) at the same observation histories.
++                    kl_mean = gaussian_kl_mean(old_mu_batch, old_sigma_batch, mu_batch, sigma_batch).item()
++                self.last_kl = kl_mean if math.isfinite(kl_mean) else None
++                if self.last_kl is None or self.last_kl > self.target_kl:
++                    self.last_kl_stopped = True
++                    break
++
++            actions_log_prob_batch = self.actor_critic.get_actions_log_prob(actions_batch)
++            value_batch = self.actor_critic.evaluate(obs_history_batch, privileged_obs_batch, masks=masks_batch)
+             entropy_batch = self.actor_critic.entropy
+ 
+             # KL
+@@ -150,6 +219,15 @@ class PPO:
+                 value_loss = (returns_batch - value_batch).pow(2).mean()
+ 
+             loss = surrogate_loss + PPO_Args.value_loss_coef * value_loss - PPO_Args.entropy_coef * entropy_batch.mean()
++            if self.reference_policy is not None:
++                with torch.no_grad():
++                    self.reference_policy.update_distribution(obs_history_batch)
++                reference_kl = gaussian_kl_mean(self.reference_policy.action_mean, self.reference_policy.action_std,
++                                                mu_batch, sigma_batch)
++                # With weight 0 the snapshot only feeds the hard gate; skip the loss term.
++                if self.reference_kl_weight > 0:
++                    loss = loss + self.reference_kl_weight * reference_kl
++                reference_kl_sum = reference_kl_sum + reference_kl.detach()
+ 
+             # Gradient step
+             self.optimizer.zero_grad()
+@@ -183,23 +261,42 @@ class PPO:
+                 adaptation_test_loss = F.mse_loss(adaptation_pred[num_train:, selection_indices], adaptation_target[num_train:, selection_indices])
+ 
+ 
+-
+-                self.adaptation_module_optimizer.zero_grad()
+-                adaptation_loss.backward()
+-                self.adaptation_module_optimizer.step()
++                # Design-matrix D6/D8: a zero adaptation LR freezes the module's
++                # supervised updates entirely (no optimizer step, no drift from
++                # this pathway). PPO gradients still flow THROUGH the module via
++                # the policy loss above; only the extra supervised step is off.
++                if PPO_Args.adaptation_module_learning_rate > 0:
++                    self.adaptation_module_optimizer.zero_grad()
++                    adaptation_loss.backward()
++                    self.adaptation_module_optimizer.step()
+ 
+                 mean_adaptation_module_loss += adaptation_loss.item()
+                 mean_adaptation_module_test_loss += adaptation_test_loss.item()
+ 
+-        num_updates = PPO_Args.num_learning_epochs * PPO_Args.num_mini_batches
++            self.last_update_steps += 1
++
++        num_updates = max(1, self.last_update_steps)
++        reference_kl_mean = None
++        if self.reference_kl_max > 0:
++            # Measure the final policy after PPO and adaptation, on this rollout.
++            reference_kl_mean = self._final_reference_kl()
++        elif self.reference_policy is not None and self.last_update_steps > 0:
++            # Soft anchor without the hard gate: per-update mean KL to the anchor.
++            reference_kl_mean = (reference_kl_sum / self.last_update_steps).item()
++        if reference_kl_mean is not None and math.isfinite(reference_kl_mean):
++            self.last_reference_kl = reference_kl_mean
++        # Reset every update: the gate is per-update, never an accumulated total.
++        # A non-finite KL also trips an armed gate: the anchor stopped meaning anything.
++        self.reference_kl_stop = reference_kl_exceeded(reference_kl_mean, self.reference_kl_max)
++        num_adaptation_updates = max(1, self.last_update_steps * PPO_Args.num_adaptation_module_substeps)
+         mean_value_loss /= num_updates
+         mean_surrogate_loss /= num_updates
+-        mean_adaptation_module_loss /= (num_updates * PPO_Args.num_adaptation_module_substeps)
+-        mean_decoder_loss /= (num_updates * PPO_Args.num_adaptation_module_substeps)
+-        mean_decoder_loss_student /= (num_updates * PPO_Args.num_adaptation_module_substeps)
+-        mean_adaptation_module_test_loss /= (num_updates * PPO_Args.num_adaptation_module_substeps)
+-        mean_decoder_test_loss /= (num_updates * PPO_Args.num_adaptation_module_substeps)
+-        mean_decoder_test_loss_student /= (num_updates * PPO_Args.num_adaptation_module_substeps)
++        mean_adaptation_module_loss /= num_adaptation_updates
++        mean_decoder_loss /= num_adaptation_updates
++        mean_decoder_loss_student /= num_adaptation_updates
++        mean_adaptation_module_test_loss /= num_adaptation_updates
++        mean_decoder_test_loss /= num_adaptation_updates
++        mean_decoder_test_loss_student /= num_adaptation_updates
+         self.storage.clear()
+ 
+         return mean_value_loss, mean_surrogate_loss, mean_adaptation_module_loss, mean_decoder_loss, mean_decoder_loss_student, mean_adaptation_module_test_loss, mean_decoder_test_loss, mean_decoder_test_loss_student
+diff --git a/go1_gym_learn/ppo_cse/t3_kl_guard.py b/go1_gym_learn/ppo_cse/t3_kl_guard.py
+new file mode 100644
+index 0000000..a48d783
+--- /dev/null
++++ b/go1_gym_learn/ppo_cse/t3_kl_guard.py
+@@ -0,0 +1,24 @@
++"""Pure predicate for the hard accumulated reference-KL stop gate.
++
++Kept dependency-free (stdlib only) so the training tests in Robohack can
++exec this file straight out of the patch without importing torch,
++ml_logger or the PPO stack.
++"""
++
++import math
++
++
++def reference_kl_exceeded(reference_kl, reference_kl_max):
++    """Return True when training must stop because the policy drifted too far.
++
++    ``reference_kl_max`` of 0 disables the gate entirely. A non-finite
++    measured KL (NaN/inf) counts as exceeded when the gate is on, because
++    the anchor weight can no longer be trusted to hold the policy.
++    """
++    if reference_kl_max <= 0:
++        return False
++    if reference_kl is None:
++        return False
++    if not math.isfinite(reference_kl):
++        return True
++    return reference_kl > reference_kl_max
+diff --git a/scripts/train.py b/scripts/train.py
+index d6aa3d2..9bcb824 100755
+--- a/scripts/train.py
++++ b/scripts/train.py
+@@ -1,35 +1,290 @@
+-def train_go1(headless=True):
++import faulthandler
++import json
++import os
++import random
++import signal
++import subprocess
++import sys
++from contextlib import ExitStack, contextmanager
++from math import degrees, isfinite
++from pathlib import Path
++from statistics import median
++from tempfile import TemporaryDirectory
++from types import SimpleNamespace
+ 
+-    import isaacgym
+-    assert isaacgym
+-    import torch
+ 
+-    from go1_gym.envs.base.legged_robot_config import Cfg
+-    from go1_gym.envs.go1.go1_config import config_go1
+-    from go1_gym.envs.go1.velocity_tracking import VelocityTrackingEasyEnv
++@contextmanager
++def wandb_tracking(run_dir, requested_mode, training):
++    if requested_mode == "disabled":
++        yield None
++        return
+ 
+-    from ml_logger import logger
++    entity = os.environ.get("WANDB_ENTITY") or None
++    project = os.environ.get("WANDB_PROJECT") or "robohack-t3"
++    group = os.environ.get("WANDB_RUN_GROUP") or None
+ 
+-    from go1_gym_learn.ppo_cse import Runner
+-    from go1_gym.envs.wrappers.history_wrapper import HistoryWrapper
+-    from go1_gym_learn.ppo_cse.actor_critic import AC_Args
+-    from go1_gym_learn.ppo_cse.ppo import PPO_Args
+-    from go1_gym_learn.ppo_cse import RunnerArgs
++    # W&B 0.18.7 can query the viewer before the run-init timeout starts.
++    os.environ["WANDB__DISABLE_VIEWER"] = "true"
++    os.environ["WANDB__SERVICE_WAIT"] = "10"
++    os.environ["WANDB_LOGIN_TIMEOUT"] = "1"
+ 
+-    config_go1(Cfg)
++    run = None
++    effective_mode = "disabled"
++    try:
++        import wandb
++        from wandb.sdk.lib.apikey import api_key
++    except ImportError:
++        print("T3 W&B: SDK unavailable. Metrics will be recorded in metrics.jsonl.", flush=True)
++    else:
++        modes = ("online", "offline") if requested_mode == "online" else ("offline",)
++        for mode in modes:
++            try:
++                if mode == "online":
++                    settings = wandb.setup().settings
++                    if not (settings.identity_token_file or api_key(settings)):
++                        print("T3 W&B: Credentials unavailable. Switching to offline logging.", flush=True)
++                        continue
++
++                run = wandb.init(project=project, entity=entity, group=group, name=os.environ.get("WANDB_NAME") or run_dir.name,
++                                 dir=str(run_dir), mode=mode, anonymous="never", save_code=False,
++                                 config={**training, "wandb_offline": mode == "offline"},
++                                 settings=wandb.Settings(init_timeout=15, quiet=True, console="off",
++                                                         disable_git=True))
++                if run.disabled:
++                    run = None
++                    raise RuntimeError("W&B disabled the run")
++                effective_mode = "offline" if run.offline else "online"
++                if mode == "online" and not run.offline:
++                    print(f"T3 W&B: Live run {run.path}", flush=True)
++                break
++            except Exception as exc:
++                # Do not print exception details, which may contain credentials.
++                suffix = "Switching to offline logging." if mode == "online" else "Metrics will be recorded in metrics.jsonl."
++                print(f"T3 W&B: {mode} initialization failed ({type(exc).__name__}). {suffix}", flush=True)
++
++    (run_dir / "wandb_status.json").write_text(json.dumps(
++        dict(requested_mode=requested_mode, effective_mode=effective_mode, entity=entity,
++             project=project, group=group, run_id=run.id if run is not None else None),
++        indent=2,
++    ) + "\n", encoding="utf-8")
++    completed = False
++    try:
++        yield run
++        completed = True
++    finally:
++        if run is not None:
++            try:
++                run.finish(exit_code=0 if completed else 1)
++            except Exception as exc:
++                print(f"T3 W&B: Finish failed ({type(exc).__name__}). Local metrics are available.", flush=True)
++
++
++class Validation:
++    TIME_TOLERANCE = 0.10
++
++    def __init__(self, *, run_dir, stream, every, patience, seed, num_envs, timeout_s,
++                 straightness_weight, speed_range, report=None):
++        self.run_dir = run_dir
++        self.stream = stream
++        self.every = every
++        self.patience = patience
++        self.seed = seed
++        self.num_envs = num_envs
++        self.timeout_s = timeout_s
++        self.straightness_weight = straightness_weight
++        self.speed_range = speed_range
++        self.best = None
++        self.best_trained = None
++        self.last_evaluation = None
++        self.failure = None
++        self.time_limit_s = None
++        self.rounds_without_improvement = 0
++        self.report = report
+ 
+-    Cfg.commands.num_lin_vel_bins = 30
+-    Cfg.commands.num_ang_vel_bins = 30
+-    Cfg.curriculum_thresholds.tracking_ang_vel = 0.7
+-    Cfg.curriculum_thresholds.tracking_lin_vel = 0.8
+-    Cfg.curriculum_thresholds.tracking_contacts_shaped_vel = 0.90
+-    Cfg.curriculum_thresholds.tracking_contacts_shaped_force = 0.90
++    @staticmethod
++    def _stop_worker(worker, *, dump_stack=False):
++        if dump_stack:
++            try:
++                worker.send_signal(signal.SIGUSR1)
++                worker.wait(timeout=0.25)
++            except (OSError, subprocess.TimeoutExpired):
++                pass
++        try:
++            os.killpg(worker.pid, signal.SIGKILL)
++        except ProcessLookupError:
++            pass
++        try:
++            worker.wait(timeout=5)
++        except subprocess.TimeoutExpired:
++            return False
++        return True
+ 
+-    Cfg.commands.distributional_commands = True
++    def evaluate(self, checkpoint):
++        if self.failure is not None:
++            return None
+ 
+-    Cfg.domain_rand.lag_timesteps = 6
+-    Cfg.domain_rand.randomize_lag_timesteps = True
+-    Cfg.control.control_type = "actuator_net"
++        log_path = self.run_dir / "validation-workers" / f"{checkpoint.stem}.log"
++        print(f"Isaac validation for {checkpoint.name}: {self.num_envs} held-out lanes, "
++              f"worker log {log_path}", flush=True)
++        try:
++            log_path.parent.mkdir(exist_ok=True)
++            with TemporaryDirectory(prefix=".validation-", dir=self.run_dir) as temporary, \
++                    log_path.open("x", encoding="utf-8") as log:
++                result = Path(temporary) / "episodes.json"
++                env = {key: value for key, value in os.environ.items()
++                       if not key.startswith(("WANDB_", "WTW_WANDB"))}
++                args = [sys.executable, "-u", "-X", "faulthandler", str(Path(__file__).resolve()),
++                        "--validation-worker", str(checkpoint), str(result), str(self.seed), str(self.num_envs),
++                        str(self.straightness_weight), *map(str, self.speed_range)]
++                worker = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=log,
++                                          stderr=subprocess.STDOUT, start_new_session=True)
++                try:
++                    exit_code = worker.wait(timeout=self.timeout_s)
++                except subprocess.TimeoutExpired:
++                    stopped = self._stop_worker(worker, dump_stack=True)
++                    reason = f"worker timed out after {self.timeout_s:g} s"
++                    if not stopped:
++                        reason += " and was still blocked after SIGKILL"
++                except BaseException:
++                    self._stop_worker(worker)
++                    raise
++                else:
++                    if exit_code == 0 and result.is_file():
++                        return self._read_episodes(result)
++                    reason = f"worker exited with status {exit_code}" if exit_code else "worker did not return episode results"
++        except (ValueError, OverflowError):
++            reason = "worker returned invalid episode results"
++        except OSError as exc:
++            reason = f"worker I/O failed ({exc.strerror or type(exc).__name__})"
++
++        self.failure = dict(checkpoint=f"checkpoints/{checkpoint.name}", reason=reason,
++                            log=str(log_path.relative_to(self.run_dir)))
++        print(f"Isaac validation disabled after {checkpoint.name}: {reason}. "
++              f"PPO is continuing. Worker log {log_path}", flush=True)
++        return None
++
++    def _read_episodes(self, result):
++        episodes = json.loads(result.read_text(encoding="utf-8"))
++        if not isinstance(episodes, list) or len(episodes) != self.num_envs:
++            raise ValueError("Unexpected number of validation episodes")
++        measurements = {"time_to_3m_s", "max_cross_track_m", "max_heading_deviation_deg"}
++        for episode in episodes:
++            if not isinstance(episode, dict) or set(episode) != measurements | {"status"}:
++                raise ValueError("Invalid validation episode fields")
++            if episode["status"] not in ("success", "fall", "timeout"):
++                raise ValueError("Invalid validation episode status")
++            for key in measurements:
++                value = episode[key]
++                if key == "time_to_3m_s" and episode["status"] != "success":
++                    if value is not None:
++                        raise ValueError("Invalid time to target for an unfinished validation episode")
++                    continue
++                if type(value) not in (int, float) or not isfinite(value) or value < 0:
++                    raise ValueError("Invalid validation episode measurement")
++        return episodes
++
++    @staticmethod
++    def _rank(row):
++        if row["success_count"] == 0:
++            return (0, float("inf"), float("inf"))
++        return (-row["success_count"], row["median_max_cross_track_m"], row["median_time_to_3m_s"])
++
++    def record(self, iteration, checkpoint, episodes):
++        successes = [episode for episode in episodes if episode["status"] == "success"]
++        time_s = median(episode["time_to_3m_s"] for episode in successes) if successes else None
++        max_lateral = [episode["max_cross_track_m"] for episode in successes]
++        baseline = self.best is None
++        if baseline and time_s is not None:
++            self.time_limit_s = time_s * (1 + self.TIME_TOLERANCE)
++        eligible = time_s is not None and (self.time_limit_s is None or time_s <= self.time_limit_s)
++        row = dict(iteration=iteration, checkpoint=checkpoint, success_count=len(successes),
++                   success_rate=len(successes) / len(episodes), median_time_to_3m_s=time_s,
++                   median_max_cross_track_m=median(max_lateral) if max_lateral else None,
++                   worst_max_cross_track_m=max(max_lateral) if max_lateral else None,
++                   initial_time_limit_s=self.time_limit_s, eligible=eligible, episodes=episodes)
++        if baseline or (eligible and self._rank(row) < self._rank(self.best)):
++            self.best = row
++            self.rounds_without_improvement = 0
++        else:
++            self.rounds_without_improvement += 1
++        if iteration > 0 and eligible and (self.best_trained is None or self._rank(row) < self._rank(self.best_trained)):
++            self.best_trained = row
++        row.update(selected_checkpoint=self.best["checkpoint"],
++                   rounds_without_improvement=self.rounds_without_improvement)
++        self.last_evaluation = row
++        self.stream.write(json.dumps(row, allow_nan=False) + "\n")
++        print(f"Isaac validation {iteration}: {len(successes)}/{len(episodes)} reached 3 m, "
++              f"median time {time_s}, median cross-track {row['median_max_cross_track_m']}, "
++              f"selected {self.best['checkpoint']}", flush=True)
++        if self.report is not None:
++            self.report(row)
++        return self.patience > 0 and self.rounds_without_improvement >= self.patience
++
++    def _selected_validation(self):
++        return self.best_trained if self.failure is not None else self.best
++
++    def selected_checkpoint(self, iterations):
++        selected = self._selected_validation()
++        return selected["checkpoint"] if selected is not None else f"ac_weights_{iterations:06d}.pt"
++
++    def summary(self, *, iterations, requested, kl_stop_checkpoint=None):
++        selected = self._selected_validation()
++        selected_checkpoint = self.selected_checkpoint(iterations)
++        selected_iteration = selected["iteration"] if selected is not None else iterations
++        last_trained_checkpoint = f"ac_weights_{iterations:06d}.pt"
++        if kl_stop_checkpoint is not None:
++            selected_checkpoint = last_trained_checkpoint = kl_stop_checkpoint.name
++            selected_iteration = int(kl_stop_checkpoint.stem.rsplit("_", 1)[-1])
++            selected = self.last_evaluation
++            if selected is not None and selected["checkpoint"] != selected_checkpoint:
++                selected = None
++            reason = "reference_kl_stop_last_valid"
++        elif self.failure is not None:
++            reason = "validation_failed_best_trained" if selected is not None else "validation_failed_last_trained"
++        elif selected["success_count"] == 0:
++            reason = "no_successful_validation"
++        elif selected["iteration"] == 0:
++            reason = "initial_checkpoint_retained"
++        elif self.time_limit_s is None:
++            reason = "best_without_initial_time_reference"
++        else:
++            reason = "best_within_initial_time_limit"
++        return dict(selected_checkpoint=f"checkpoints/{selected_checkpoint}",
++                    selected_iteration=selected_iteration,
++                    selection_reason=reason, validation_failure=self.failure,
++                    selected_success_rate=selected["success_rate"] if selected is not None else None,
++                    selected_median_time_to_3m_s=selected["median_time_to_3m_s"] if selected is not None else None,
++                    selected_median_max_cross_track_m=selected["median_max_cross_track_m"] if selected is not None else None,
++                    initial_time_limit_s=self.time_limit_s,
++                    iterations_completed=iterations, iterations_requested=requested,
++                    last_trained_checkpoint=f"checkpoints/{last_trained_checkpoint}",
++                    stopped_early=iterations < requested,
++                    rounds_without_improvement=self.rounds_without_improvement)
++
++
++def seed_simulation(seed):
++    import numpy as np
++    import torch
++
++    random.seed(seed)
++    np.random.seed(seed)
++    torch.manual_seed(seed)
++
++
++def configure_environment(num_envs, speed_min, speed_max, body_tracking_weight=1.0,
++                          only_positive_rewards=False):
++    from go1_gym.envs.base.legged_robot_config import Cfg
++    from go1_gym.envs.go1.go1_config import config_go1
++
++    config_go1(Cfg)
++
++    Cfg.env.num_envs = num_envs
++    Cfg.env.record_video = False
++    Cfg.domain_rand.lag_timesteps = 0
++    Cfg.domain_rand.randomize_lag_timesteps = False
++    Cfg.control.control_type = "P"
++    Cfg.control.stiffness = {"joint": 40.0}
++    Cfg.control.damping = {"joint": 0.5}
+ 
+     Cfg.domain_rand.randomize_rigids_after_start = False
+     Cfg.env.priv_observe_motion = False
+@@ -89,23 +344,8 @@ def train_go1(headless=True):
+     Cfg.env.observe_timing_parameter = False
+     Cfg.env.observe_clock_inputs = True
+ 
+-    Cfg.domain_rand.tile_height_range = [-0.0, 0.0]
+-    Cfg.domain_rand.tile_height_curriculum = False
+-    Cfg.domain_rand.tile_height_update_interval = 1000000
+-    Cfg.domain_rand.tile_height_curriculum_step = 0.01
+-    Cfg.terrain.border_size = 0.0
+-    Cfg.terrain.mesh_type = "trimesh"
+-    Cfg.terrain.num_cols = 30
+-    Cfg.terrain.num_rows = 30
+-    Cfg.terrain.terrain_width = 5.0
+-    Cfg.terrain.terrain_length = 5.0
+-    Cfg.terrain.x_init_range = 0.2
+-    Cfg.terrain.y_init_range = 0.2
+-    Cfg.terrain.teleport_thresh = 0.3
++    Cfg.terrain.mesh_type = "plane"
+     Cfg.terrain.teleport_robots = False
+-    Cfg.terrain.center_robots = True
+-    Cfg.terrain.center_span = 4
+-    Cfg.terrain.horizontal_scale = 0.10
+     Cfg.rewards.use_terminal_foot_height = False
+     Cfg.rewards.use_terminal_body_height = True
+     Cfg.rewards.terminal_body_height = 0.05
+@@ -144,113 +384,312 @@ def train_go1(headless=True):
+     Cfg.reward_scales.collision = -5.0
+ 
+     Cfg.rewards.reward_container_name = "CoRLRewards"
+-    Cfg.rewards.only_positive_rewards = False
+-    Cfg.rewards.only_positive_rewards_ji22_style = True
++    # Design-matrix D1: restore the upstream base clipping (clip total at 0)
++    # instead of the Ji22 exp-compression. Penalties registered as reward-scale
++    # terms then act inside the clip with their nominal weight, not ~20x
++    # stronger outside sigma_rew_neg like pilot v2's post-hoc subtraction.
++    Cfg.rewards.only_positive_rewards = only_positive_rewards
++    Cfg.rewards.only_positive_rewards_ji22_style = not only_positive_rewards
+     Cfg.rewards.sigma_rew_neg = 0.02
+ 
++    Cfg.commands.command_curriculum = False
++    Cfg.commands.lin_vel_x = [speed_min, speed_max]
++    Cfg.commands.lin_vel_y = [0.0, 0.0]
++    Cfg.commands.ang_vel_yaw = [0.0, 0.0]
++    # Upstream body-frame speed bonus. Pilot v1 (WTW) trained with the default 1.0
++    # and learned curved gaits that satisfied base_lin_vel[:,0] while drifting off
++    # course. Kept configurable instead of silently disabled: set WTW_BODY_TRACKING_WEIGHT=0
++    # in pilot v2 so speed credit comes only from the course-frame term below.
++    Cfg.reward_scales.tracking_lin_vel = body_tracking_weight
++    Cfg.normalization.friction_range = [0, 1]
++    Cfg.normalization.clip_actions = 10.0
+ 
++    return Cfg
+ 
+-    Cfg.commands.lin_vel_x = [-1.0, 1.0]
+-    Cfg.commands.lin_vel_y = [-0.6, 0.6]
+-    Cfg.commands.ang_vel_yaw = [-1.0, 1.0]
+-    Cfg.commands.body_height_cmd = [-0.25, 0.15]
+-    Cfg.commands.gait_frequency_cmd_range = [2.0, 4.0]
+-    Cfg.commands.gait_phase_cmd_range = [0.0, 1.0]
+-    Cfg.commands.gait_offset_cmd_range = [0.0, 1.0]
+-    Cfg.commands.gait_bound_cmd_range = [0.0, 1.0]
+-    Cfg.commands.gait_duration_cmd_range = [0.5, 0.5]
+-    Cfg.commands.footswing_height_range = [0.03, 0.35]
+-    Cfg.commands.body_pitch_range = [-0.4, 0.4]
+-    Cfg.commands.body_roll_range = [-0.0, 0.0]
+-    Cfg.commands.stance_width_range = [0.10, 0.45]
+-    Cfg.commands.stance_length_range = [0.35, 0.45]
+-
+-    Cfg.commands.limit_vel_x = [-5.0, 5.0]
+-    Cfg.commands.limit_vel_y = [-0.6, 0.6]
+-    Cfg.commands.limit_vel_yaw = [-5.0, 5.0]
+-    Cfg.commands.limit_body_height = [-0.25, 0.15]
+-    Cfg.commands.limit_gait_frequency = [2.0, 4.0]
+-    Cfg.commands.limit_gait_phase = [0.0, 1.0]
+-    Cfg.commands.limit_gait_offset = [0.0, 1.0]
+-    Cfg.commands.limit_gait_bound = [0.0, 1.0]
+-    Cfg.commands.limit_gait_duration = [0.5, 0.5]
+-    Cfg.commands.limit_footswing_height = [0.03, 0.35]
+-    Cfg.commands.limit_body_pitch = [-0.4, 0.4]
+-    Cfg.commands.limit_body_roll = [-0.0, 0.0]
+-    Cfg.commands.limit_stance_width = [0.10, 0.45]
+-    Cfg.commands.limit_stance_length = [0.35, 0.45]
+-
+-    Cfg.commands.num_bins_vel_x = 21
+-    Cfg.commands.num_bins_vel_y = 1
+-    Cfg.commands.num_bins_vel_yaw = 21
+-    Cfg.commands.num_bins_body_height = 1
+-    Cfg.commands.num_bins_gait_frequency = 1
+-    Cfg.commands.num_bins_gait_phase = 1
+-    Cfg.commands.num_bins_gait_offset = 1
+-    Cfg.commands.num_bins_gait_bound = 1
+-    Cfg.commands.num_bins_gait_duration = 1
+-    Cfg.commands.num_bins_footswing_height = 1
+-    Cfg.commands.num_bins_body_roll = 1
+-    Cfg.commands.num_bins_body_pitch = 1
+-    Cfg.commands.num_bins_stance_width = 1
+ 
+-    Cfg.normalization.friction_range = [0, 1]
+-    Cfg.normalization.ground_friction_range = [0, 1]
+-    Cfg.terrain.yaw_init_range = 3.14
+-    Cfg.normalization.clip_actions = 10.0
++def validation_worker(checkpoint, result, seed, num_envs, straightness_weight, speed_min, speed_max):
++    faulthandler.register(signal.SIGUSR1, all_threads=True)
++    print(f"Starting isolated Isaac Gym validation for {checkpoint.name} ({num_envs} held-out lanes)", flush=True)
++    import isaacgym
++    assert isaacgym
++    import torch
+ 
+-    Cfg.commands.exclusive_phase_offset = False
+-    Cfg.commands.pacing_offset = False
+-    Cfg.commands.binary_phases = True
+-    Cfg.commands.gaitwise_curricula = True
++    from go1_gym.envs.go1.t3_forward_env import T3ForwardEnv
++    from go1_gym.envs.wrappers.history_wrapper import HistoryWrapper
++    from go1_gym_learn.ppo_cse import validation_rollout
++    from go1_gym_learn.ppo_cse.actor_critic import ActorCritic
+ 
+-    env = VelocityTrackingEasyEnv(sim_device='cuda:0', headless=False, cfg=Cfg)
++    if not torch.cuda.is_available():
++        raise RuntimeError("CUDA is required for Isaac Gym T3 validation")
++    device = "cuda:0"
++    seed_simulation(seed)
++    # Keep one unscored training lane for the T3 environment's train/eval split.
++    # Design-matrix D1: pre_clip course penalties must act inside the
++    # only-positive clip, not the Ji22 exp-compression. The eval worker inherits
++    # the same flags from train.sh's environment.
++    only_positive = os.environ.get("WTW_ONLY_POSITIVE_REWARDS", "0") == "1"
++    cfg = configure_environment(1, speed_min, speed_max,
++                                float(os.environ.get("WTW_BODY_TRACKING_WEIGHT", "1")),
++                                only_positive_rewards=only_positive)
++    eval_cfg = SimpleNamespace(env=SimpleNamespace(num_envs=num_envs, env_spacing=cfg.env.env_spacing,
++                                                   episode_length_s=cfg.env.episode_length_s, record_video=False),
++                               terrain=cfg.terrain, domain_rand=cfg.domain_rand, commands=cfg.commands)
++    print("Creating held-out Isaac Gym environment", flush=True)
++    env = HistoryWrapper(T3ForwardEnv(sim_device=device, headless=True, cfg=cfg, eval_cfg=eval_cfg,
++                                      straightness_weight=straightness_weight))
++    actor = ActorCritic(env.num_obs, env.num_privileged_obs, env.num_obs_history, env.num_actions).to(device)
++    actor.load_state_dict(torch.load(checkpoint, map_location="cpu"))
++    print("Running held-out Isaac Gym rollout", flush=True)
++    episodes = validation_rollout(env, actor, seed, device)
++    result.write_text(json.dumps(episodes, allow_nan=False) + "\n", encoding="utf-8")
++    print(f"Completed isolated Isaac Gym validation for {checkpoint.name}", flush=True)
+ 
+-    # log the experiment parameters
+-    logger.log_params(AC_Args=vars(AC_Args), PPO_Args=vars(PPO_Args), RunnerArgs=vars(RunnerArgs),
+-                      Cfg=vars(Cfg))
+ 
+-    env = HistoryWrapper(env)
+-    gpu_id = 0
+-    runner = Runner(env, device=f"cuda:{gpu_id}")
+-    runner.learn(num_learning_iterations=100000, init_at_random_ep_len=True, eval_freq=100)
++def train_go1():
++    run_dir = Path(os.environ["WTW_RUN_DIR"])
++    weights = Path(os.environ["WTW_INIT_WEIGHTS"]).expanduser().resolve(strict=True)
++    num_envs = int(os.environ.get("WTW_NUM_ENVS", "1024"))
++    iterations = int(os.environ.get("WTW_ITERATIONS", "400"))
++    seed = int(os.environ.get("WTW_SEED", "42"))
++    learning_rate = float(os.environ.get("WTW_LEARNING_RATE", "0.0001"))
++    straightness_weight = float(os.environ.get("WTW_STRAIGHTNESS_WEIGHT", "0"))
++    straightness_ramp_iters = int(os.environ.get("WTW_STRAIGHTNESS_RAMP_ITERS", "0"))
++    course_tracking_weight = float(os.environ.get("WTW_COURSE_TRACKING_WEIGHT", "0"))
++    body_tracking_weight = float(os.environ.get("WTW_BODY_TRACKING_WEIGHT", "1"))
++    course_reward_mode = os.environ.get("WTW_COURSE_REWARD_MODE", "post_clip")
++    course_tracking_sigma = float(os.environ.get("WTW_COURSE_TRACKING_SIGMA", "0.25"))
++    straightness_pre_clip = os.environ.get("WTW_STRAIGHTNESS_PRE_CLIP", "0") == "1"
++    adaptation_learning_rate = float(os.environ.get("WTW_ADAPTATION_LR", "1e-4"))
++    entropy_coef = float(os.environ.get("WTW_ENTROPY_COEF", "0.01"))
++    command_curriculum_iters = int(os.environ.get("WTW_COMMAND_CURRICULUM_ITERS", "0"))
++    command_curriculum_min = float(os.environ.get("WTW_COMMAND_CURRICULUM_MIN", "0.4"))
++    save_interval = int(os.environ.get("WTW_SAVE_INTERVAL", "100"))
++    reference_kl_weight = float(os.environ.get("WTW_REFERENCE_KL_WEIGHT", "0"))
++    reference_kl_max = float(os.environ.get("WTW_REFERENCE_KL_MAX", "0"))
++    speed_min = float(os.environ.get("WTW_FORWARD_SPEED_MIN", "0.1"))
++    speed_max = float(os.environ.get("WTW_FORWARD_SPEED_MAX", "0.6"))
++    eval_every = int(os.environ.get("WTW_EVAL_EVERY", "0"))
++    eval_envs = int(os.environ.get("WTW_EVAL_ENVS", "16"))
++    patience = int(os.environ.get("WTW_EARLY_STOPPING_ROUNDS", "0"))
++    validation_seed = (seed + 10_000) % 2**32
++    eval_timeout_s = float(os.environ.get("WTW_EVAL_TIMEOUT_SECONDS", "180")) if eval_every else None
++    wandb_mode = os.environ.get("WTW_WANDB_MODE", "offline" if os.environ.get("WTW_WANDB") == "1" else "disabled")
++    if not isfinite(learning_rate) or learning_rate <= 0:
++        raise ValueError("WTW_LEARNING_RATE must be finite and positive")
++    if not isfinite(straightness_weight) or straightness_weight < 0:
++        raise ValueError("WTW_STRAIGHTNESS_WEIGHT must be finite and non-negative")
++    if straightness_ramp_iters < 0:
++        raise ValueError("WTW_STRAIGHTNESS_RAMP_ITERS must be non-negative")
++    if not isfinite(course_tracking_weight) or course_tracking_weight < 0:
++        raise ValueError("WTW_COURSE_TRACKING_WEIGHT must be finite and non-negative")
++    if not isfinite(body_tracking_weight) or body_tracking_weight < 0:
++        raise ValueError("WTW_BODY_TRACKING_WEIGHT must be finite and non-negative")
++    if course_reward_mode not in ("post_clip", "pre_clip", "bonus", "off"):
++        raise ValueError("WTW_COURSE_REWARD_MODE must be post_clip, pre_clip, bonus or off")
++    if not isfinite(course_tracking_sigma) or course_tracking_sigma <= 0:
++        raise ValueError("WTW_COURSE_TRACKING_SIGMA must be finite and positive")
++    if not isfinite(adaptation_learning_rate) or adaptation_learning_rate < 0:
++        raise ValueError("WTW_ADAPTATION_LR must be finite and non-negative (0 freezes the supervised step)")
++    if not isfinite(entropy_coef) or entropy_coef < 0:
++        raise ValueError("WTW_ENTROPY_COEF must be finite and non-negative")
++    if command_curriculum_iters < 0:
++        raise ValueError("WTW_COMMAND_CURRICULUM_ITERS must be non-negative")
++    if not isfinite(command_curriculum_min) or not speed_min <= command_curriculum_min <= speed_max:
++        raise ValueError("WTW_COMMAND_CURRICULUM_MIN must lie inside the forward command range")
++    if save_interval < 1:
++        raise ValueError("WTW_SAVE_INTERVAL must be a positive integer")
++    if not isfinite(reference_kl_weight) or reference_kl_weight < 0:
++        raise ValueError("WTW_REFERENCE_KL_WEIGHT must be finite and non-negative")
++    if not isfinite(reference_kl_max) or reference_kl_max < 0:
++        raise ValueError("WTW_REFERENCE_KL_MAX must be finite and non-negative")
++    if not 0.1 <= speed_min <= speed_max <= 0.6:
++        raise ValueError("Forward command range must satisfy 0.1 <= MIN <= MAX <= 0.6 m/s")
++    if eval_every < 0 or eval_envs < 1 or patience < 0 or (patience > 0 and eval_every == 0):
++        raise ValueError("Validation requires non-negative cadence and patience, positive lanes, and a cadence for early stopping")
++    if eval_timeout_s is not None and (not isfinite(eval_timeout_s) or eval_timeout_s <= 0):
++        raise ValueError("WTW_EVAL_TIMEOUT_SECONDS must be finite and positive")
++    if not run_dir.is_absolute() or not run_dir.name:
++        raise ValueError("WTW_RUN_DIR must be an absolute run directory")
++    if not weights.is_file() or num_envs < 1 or iterations < 1 or not 0 <= seed < 2**32:
++        raise ValueError("Expected a checkpoint file, positive environment and iteration counts, and a 32-bit seed")
++    run_dir.mkdir(parents=True, exist_ok=True)
++    if (run_dir / "parameters.pkl").exists() or (run_dir / "checkpoints").exists():
++        raise FileExistsError(f"Choose a fresh WTW_RUN_DIR: {run_dir}")
++
++    import isaacgym
++    assert isaacgym
++    import torch
+ 
++    from go1_gym.envs.go1.t3_forward_env import T3ForwardEnv
+ 
+-if __name__ == '__main__':
+-    from pathlib import Path
+     from ml_logger import logger
+-    from go1_gym import MINI_GYM_ROOT_DIR
+-
+-    stem = Path(__file__).stem
+-    logger.configure(logger.utcnow(f'gait-conditioned-agility/%Y-%m-%d/{stem}/%H%M%S.%f'),
+-                     root=Path(f"{MINI_GYM_ROOT_DIR}/runs").resolve(), )
+-    logger.log_text("""
+-                charts: 
+-                - yKey: train/episode/rew_total/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_tracking_lin_vel/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_tracking_contacts_shaped_force/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_action_smoothness_1/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_action_smoothness_2/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_tracking_contacts_shaped_vel/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_orientation_control/mean
+-                  xKey: iterations
+-                - yKey: train/episode/rew_dof_pos/mean
+-                  xKey: iterations
+-                - yKey: train/episode/command_area_trot/mean
+-                  xKey: iterations
+-                - yKey: train/episode/max_terrain_height/mean
+-                  xKey: iterations
+-                - type: video
+-                  glob: "videos/*.mp4"
+-                - yKey: adaptation_loss/mean
+-                  xKey: iterations
+-                """, filename=".charts.yml", dedent=True)
+-
+-    # to see the environment rendering, set headless=False
+-    train_go1(headless=False)
++
++    from go1_gym_learn.ppo_cse import Runner
++    from go1_gym.envs.wrappers.history_wrapper import HistoryWrapper
++    from go1_gym_learn.ppo_cse.actor_critic import AC_Args
++    from go1_gym_learn.ppo_cse.ppo import PPO_Args
++    from go1_gym_learn.ppo_cse import RunnerArgs
++
++    if not torch.cuda.is_available():
++        raise RuntimeError("CUDA is required for Isaac Gym T3 training")
++    device = "cuda:0"
++    seed_simulation(seed)
++    only_positive_rewards = os.environ.get("WTW_ONLY_POSITIVE_REWARDS", "0") == "1"
++    Cfg = configure_environment(num_envs, speed_min, speed_max, body_tracking_weight,
++                                only_positive_rewards=only_positive_rewards)
++
++    # Use small updates to keep the initial walking policy while adapting to PD.
++    PPO_Args.learning_rate = learning_rate
++    PPO_Args.adaptation_module_learning_rate = adaptation_learning_rate
++    PPO_Args.entropy_coef = entropy_coef
++    PPO_Args.schedule = "fixed"
++    RunnerArgs.save_video_interval = 0
++    RunnerArgs.save_interval = save_interval
++
++    gpu = torch.cuda.get_device_name(0)
++    initial_straightness_weight = 0.0 if straightness_ramp_iters else straightness_weight
++    training = dict(seed=seed, num_envs=num_envs, iterations=iterations, init_weights=str(weights),
++                    policy_learning_rate=learning_rate, adaptation_learning_rate=PPO_Args.adaptation_module_learning_rate,
++                    ppo_epochs=PPO_Args.num_learning_epochs, mini_batches=PPO_Args.num_mini_batches,
++                    rollout_steps=RunnerArgs.num_steps_per_env, trot=T3ForwardEnv.TROT,
++                    straightness_weight=straightness_weight, straightness_initial_weight=initial_straightness_weight,
++                    straightness_ramp_iters=straightness_ramp_iters,
++                    straightness_lateral_scale_m=T3ForwardEnv.LATERAL_ERROR_SCALE_M,
++                    straightness_heading_scale_deg=degrees(T3ForwardEnv.HEADING_ERROR_SCALE_RAD),
++                    course_tracking_weight=course_tracking_weight,
++                    course_tracking_sigma=course_tracking_sigma,
++                    course_reward_mode=course_reward_mode,
++                    straightness_pre_clip=straightness_pre_clip,
++                    only_positive_rewards=only_positive_rewards,
++                    command_curriculum_iters=command_curriculum_iters,
++                    command_curriculum_min=command_curriculum_min if command_curriculum_iters else None,
++                    save_interval=save_interval,
++                    body_tracking_weight=body_tracking_weight,
++                    commanded_forward_velocity_range=Cfg.commands.lin_vel_x, gpu=gpu,
++                    target_kl=float(os.environ.get("WTW_TARGET_KL", "0")),
++                    reference_kl_weight=reference_kl_weight,
++                    reference_kl_max=reference_kl_max,
++                    wandb_mode=wandb_mode, wandb_offline=wandb_mode == "offline")
++    validation_config = None
++    if eval_every:
++        validation_config = dict(every_iterations=eval_every, early_stopping_rounds=patience, num_envs=eval_envs,
++                                 seed=validation_seed, timeout_seconds=eval_timeout_s,
++                                 command_mps=T3ForwardEnv.VALIDATION_SPEED_MPS,
++                                 warmup_s=T3ForwardEnv.VALIDATION_WARMUP_S, horizon_s=T3ForwardEnv.VALIDATION_HORIZON_S,
++                                 target_distance_m=T3ForwardEnv.VALIDATION_DISTANCE_M,
++                                 fall_duration_s=T3ForwardEnv.VALIDATION_FALL_S, time_tolerance=Validation.TIME_TOLERANCE)
++    training["validation"] = validation_config
++    logger.configure(prefix=run_dir.name, root=str(run_dir.parent))
++    print(f"T3 fine-tuning on {gpu}: {num_envs} envs, {iterations} iterations, seed {seed}, "
++          f"policy LR {learning_rate:g}, {PPO_Args.num_learning_epochs} PPO epochs", flush=True)
++    print(f"Forward commands [{speed_min:g}, {speed_max:g}] m/s, straightness weight {straightness_weight:g}, "
++          f"course tracking weight {course_tracking_weight:g}, body tracking weight {body_tracking_weight:g}, "
++          f"ramp iterations {straightness_ramp_iters}", flush=True)
++    env = T3ForwardEnv(sim_device=device, headless=True, cfg=Cfg, eval_cfg=None,
++                       straightness_weight=initial_straightness_weight,
++                       course_tracking_weight=course_tracking_weight,
++                       course_reward_mode=course_reward_mode,
++                       course_tracking_sigma=course_tracking_sigma,
++                       straightness_pre_clip=straightness_pre_clip,
++                       command_curriculum_iters=command_curriculum_iters,
++                       command_curriculum_min=command_curriculum_min if command_curriculum_iters else None)
++    training["straightness_max_step_penalty"] = straightness_weight * env.dt
++    training["course_tracking_max_step_penalty"] = course_tracking_weight * env.dt
++    logger.log_params(AC_Args=vars(AC_Args), PPO_Args=vars(PPO_Args), RunnerArgs=vars(RunnerArgs),
++                      Cfg=vars(Cfg), training=training)
++
++    with ExitStack() as stack:
++        metrics_file = stack.enter_context((run_dir / "metrics.jsonl").open("x", encoding="utf-8", buffering=1))
++        wandb_run = stack.enter_context(wandb_tracking(run_dir, wandb_mode, training))
++        wandb_logging = wandb_run is not None
++        defined_metrics = set()
++
++        def report_wandb(values, step_metric):
++            nonlocal wandb_logging
++            if wandb_logging:
++                try:
++                    for name in values:
++                        if name not in defined_metrics:
++                            if name == step_metric:
++                                wandb_run.define_metric(name)
++                            else:
++                                wandb_run.define_metric(name, step_metric=step_metric)
++                            defined_metrics.add(name)
++                    wandb_run.log(values)
++                except Exception as exc:
++                    wandb_logging = False
++                    print(f"T3 W&B: Logging failed ({type(exc).__name__}). Local metrics are available.", flush=True)
++
++        def report_validation(row):
++            values = {"validation/iteration": row["iteration"]}
++            for name in ("success_rate", "median_time_to_3m_s", "median_max_cross_track_m",
++                         "worst_max_cross_track_m", "rounds_without_improvement"):
++                values[f"validation/{name}"] = row[name]
++            report_wandb(values, "validation/iteration")
++
++        validation = None
++        if validation_config is not None:
++            validation_file = stack.enter_context((run_dir / "validation.jsonl").open("x", encoding="utf-8", buffering=1))
++            validation = Validation(run_dir=run_dir, stream=validation_file, every=eval_every, patience=patience,
++                                    seed=validation_seed, num_envs=eval_envs, timeout_s=eval_timeout_s,
++                                    straightness_weight=straightness_weight, speed_range=(speed_min, speed_max),
++                                    report=report_validation)
++
++        def report_iteration(metrics):
++            metrics["straightness_weight"] = env.straightness_weight
++            metrics_file.write(json.dumps(metrics, allow_nan=False) + "\n")
++            course_rmse = metrics.get("course_forward_velocity_rmse_mps")
++            course_text = f" | course RMSE {course_rmse:.3f} m/s" if course_rmse is not None else ""
++            print(f"PPO {metrics['iteration']}/{iterations} | {metrics['iteration_seconds']:.2f}s/iter | "
++                  f"{metrics['env_steps_per_second']:.0f} env steps/s | reward {metrics['reward_mean']:.3f} | "
++                  f"forward RMSE {metrics['forward_velocity_rmse_mps']:.3f} m/s{course_text}", flush=True)
++            report_wandb(metrics, "iteration")
++            if straightness_ramp_iters:
++                ramp_fraction = min(metrics["iteration"] / straightness_ramp_iters, 1.0)
++                env.straightness_weight = straightness_weight * ramp_fraction
++                env.straightness_step_weight = env.straightness_weight * env.dt
++                if straightness_pre_clip and "straightness" in env.reward_scales:
++                    # D3: keep the registered pre-clip scale in sync with the ramp.
++                    env.reward_scales["straightness"] = -env.straightness_weight * env.dt
++            if command_curriculum_iters:
++                # D5 curriculum: warmup band [min, max] for the first N iterations,
++                # then the full commanded band. Applies on the next resampling.
++                env.set_command_warmup(metrics["iteration"] < command_curriculum_iters)
++
++        def report_kl_stop(event):
++            (run_dir / "kl-stop.json").write_text(json.dumps(event, indent=2, allow_nan=False) + "\n",
++                                                  encoding="utf-8")
++            rejected = event.get("rejected_checkpoint")
++            last_valid = event.get("last_valid_checkpoint")
++            if last_valid:
++                outcome = f"Rejected weights kept at {rejected}; last export restored to {last_valid}."
++            else:
++                outcome = (f"Rejected weights kept at {rejected}; no valid checkpoint existed yet, "
++                           f"ac_weights_last.pt was NOT created (start from init weights "
++                           f"{event.get('init_weights')}).")
++            print(f"Reference KL gate tripped at iteration {event['iteration']}: "
++                  f"KL {event['reference_kl']} > {event['reference_kl_max']}. "
++                  f"{outcome} See {run_dir / 'kl-stop.json'}", flush=True)
++
++        runner = Runner(HistoryWrapper(env), device=device, init_weights=weights, checkpoint_dir=run_dir / "checkpoints")
++        runner.learn(num_learning_iterations=iterations, init_at_random_ep_len=True,
++                     iteration_callback=report_iteration, validation=validation,
++                     kl_stop_report=report_kl_stop)
++        if validation is not None:
++            kl_stop_checkpoint = runner.last_valid_checkpoint if runner.rejected_checkpoint is not None else None
++            summary = dict(configuration=validation_config,
++                           **validation.summary(iterations=runner.current_learning_iteration, requested=iterations,
++                                                kl_stop_checkpoint=kl_stop_checkpoint))
++            print(f"Isaac validation selected {summary['selected_checkpoint']}: "
++                  f"{summary['selection_reason']} after {summary['iterations_completed']} updates", flush=True)
++            (run_dir / "validation-summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n",
++                                                            encoding="utf-8")
++
++
++if __name__ == "__main__":
++    if sys.argv[1:2] == ["--validation-worker"]:
++        checkpoint, result, seed, num_envs, straightness_weight, speed_min, speed_max = sys.argv[2:]
++        validation_worker(Path(checkpoint), Path(result), int(seed), int(num_envs), float(straightness_weight),
++                          float(speed_min), float(speed_max))
++    else:
++        train_go1()
