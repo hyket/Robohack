@@ -80,7 +80,7 @@ docker pull --platform linux/amd64 "$SIM_IMAGE"
 
 1. `side_camera.cpp` получает стереокадр от SDK, сохраняет время съёмки и отправляет JPEG в топик левой или правой камеры. [Драйвер боковых камер](onsite/src/go1_cameras/src/side_camera.cpp)
 2. `detector.hpp` декодирует JPEG в изображение в оттенках серого, ищет метки через OpenCV и возвращает список ID кадра. [Распознавание меток](onsite/src/go1_aruco/src/detector.hpp)
-3. `aruco_node.cpp` слушает обе боковые камеры и D435. В `process_frame` узел публикует ID кадра, а во время попытки добавляет новые ID в общий список. [Узел ROS 2](onsite/src/go1_aruco/src/aruco_node.cpp)
+3. `aruco_node.cpp` слушает обе боковые камеры и D435. Узел публикует ID каждого кадра. В итог попытки ID попадает после подтверждения на двух последовательных кадрах одной камеры. [Узел ROS 2](onsite/src/go1_aruco/src/aruco_node.cpp)
 
 ### Запуск и запись
 

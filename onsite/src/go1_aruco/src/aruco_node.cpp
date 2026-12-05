@@ -1,11 +1,15 @@
 #include "detector.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
@@ -18,6 +22,13 @@ namespace {
 using Frame = sensor_msgs::msg::CompressedImage;
 using String = std_msgs::msg::String;
 using Trigger = std_srvs::srv::Trigger;
+
+constexpr int64_t confirmation_window_ns = 500'000'000;
+
+struct PreviousFrame {
+    int64_t stamp_ns = 0;
+    std::vector<int> ids;
+};
 
 template<class Range>
 String id_message(const Range& ids) {
@@ -88,6 +99,7 @@ private:
             return;
         }
         attempt_start_ = now().nanoseconds();
+        previous_frames_.clear();
         seen_.clear();
         summary_->publish(id_message(seen_));
         response.success = true;
@@ -111,32 +123,50 @@ private:
                 "Invalid frame on %s: %s", topic.c_str(), error.what());
             return;
         }
-        if (ids.empty()) {
-            return;
+        if (!ids.empty()) {
+            detections_->publish(id_message(ids));
         }
-        detections_->publish(id_message(ids));
-        if (!snapshot_ && !belongs_to_attempt(frame)) {
-            return;
-        }
+
         const auto previous_size = seen_.size();
-        seen_.insert(ids.begin(), ids.end());
+        if (snapshot_) {
+            seen_.insert(ids.begin(), ids.end());
+        } else if (const auto stamp_ns = attempt_frame_stamp(frame)) {
+            confirm_ids(previous_frames_[topic], *stamp_ns, std::move(ids));
+        }
         if (seen_.size() != previous_size) {
             summary_->publish(id_message(seen_));
         }
     }
 
-    bool belongs_to_attempt(const Frame& frame) const {
+    std::optional<int64_t> attempt_frame_stamp(const Frame& frame) const {
         const auto& stamp = frame.header.stamp;
         if (!attempt_start_ || stamp.sec < 0 || stamp.nanosec >= 1'000'000'000) {
-            return false;
+            return std::nullopt;
         }
         // Compare capture time so queued frames from before the start cannot affect the score.
-        return rclcpp::Time(stamp).nanoseconds() >= *attempt_start_;
+        const auto stamp_ns = rclcpp::Time(stamp).nanoseconds();
+        if (stamp_ns == 0 || stamp_ns < *attempt_start_) {
+            return std::nullopt;
+        }
+        return stamp_ns;
+    }
+
+    void confirm_ids(PreviousFrame& previous, int64_t stamp_ns, std::vector<int> ids) {
+        if (stamp_ns <= previous.stamp_ns) {
+            return;
+        }
+        // The detector returns sorted IDs. Count the ones seen in both frames from this camera.
+        if (stamp_ns - previous.stamp_ns <= confirmation_window_ns) {
+            std::set_intersection(previous.ids.begin(), previous.ids.end(), ids.begin(), ids.end(),
+                std::inserter(seen_, seen_.end()));
+        }
+        previous = {stamp_ns, std::move(ids)};
     }
 
     const bool snapshot_;
     MarkerDetector detector_;
     std::optional<int64_t> attempt_start_;
+    std::map<std::string, PreviousFrame> previous_frames_;
     std::set<int> seen_;
     rclcpp::Publisher<String>::SharedPtr detections_;
     rclcpp::Publisher<String>::SharedPtr summary_;
