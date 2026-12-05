@@ -25,7 +25,7 @@ ros2 run go1_driver go1_driver
 
 Картирование, локализацию на сохранённой карте и автономный проход Nav2 на головном Jetson запускает пакет [go1_navigation](onsite/src/go1_navigation/README.md).
 
-Подключение сжатых видеопотоков и сбор ID меток на головном Jetson описаны в [go1_aruco](onsite/src/go1_aruco/README.md).
+На двух Orin Nano [go1_cameras](onsite/src/go1_cameras/README.md) публикует JPEG с боковых камер Go1. Приём этих потоков, подключение D435 и сбор ID меток на головном Jetson описаны в [go1_aruco](onsite/src/go1_aruco/README.md).
 
 Общий запуск навигационной попытки, RViz2 и запись для сдачи описаны в [go1_bringup](onsite/src/go1_bringup/README.md).
 
