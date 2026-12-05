@@ -96,17 +96,16 @@ ros2 run go1_driver go1_driver --ros-args \
 
 ### Стыковка с B.R.U.T.
 
-Для совместной проверки использованы `go1_gait` из ветки Марченко (`d36690388dce0a7e65f0ca1fc76d5afa7072fffd`) и веса `v6-last-two-8`. Тест передаёт сообщения суставов и IMU из ROS 2 в офлайн-ядро `go1_gait`. Вычисленные цели возвращаются через `/go1/joint_targets` в стендовый `lowlevel`. Проверено, что имитатор получает рассчитанные цели, а при их пропаже останавливается и сохраняет блокировку. [Совместный тест](test/test_gait_loopback.py) · [Каталог весов](../../../T3/MODELS.md#v6-last-two-8)
+В общем workspace с `go1_gait` стендовый тест запускает оба ROS 2-узла. `go1_gait` получает телеметрию драйвера и возвращает вычисленные цели. Тест проверяет приём целей в `lowlevel` с `mock`, остановку при обрыве целей и блокировку после их восстановления. [Совместный тест](test/test_gait_loopback.py) · [Инструкция для первого слота](../../../Docs/GO1-INTEGRATION.md)
 
-Для повтора нужны ROS 2 Humble, NumPy и указанный коммит `go1_gait`. Из корня репозитория выполните команды ниже. Архив помещает копию пакета в каталог сборки.
+Из корня общего checkout в изолированной среде ROS 2 Humble выполните команды ниже.
 
 ```bash
 source /opt/ros/humble/setup.bash
+(cd onsite && colcon build --packages-select go1_driver go1_gait)
+source onsite/install/setup.bash
 export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=56
-mkdir -p onsite/build/gait-bench-source
-git archive d36690388dce0a7e65f0ca1fc76d5afa7072fffd onsite/src/go1_gait |
-  tar -x -C onsite/build/gait-bench-source
-PYTHONPATH="$PWD/onsite/src/go1_driver:$PWD/onsite/build/gait-bench-source/onsite/src/go1_gait:$PWD${PYTHONPATH:+:$PYTHONPATH}" \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GO1_GAIT_REQUIRE_ROS=1 \
   python3 -m unittest discover -s onsite/src/go1_driver/test -p test_gait_loopback.py -v
 ```
 

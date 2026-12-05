@@ -7,6 +7,7 @@
 - [Структура очного решения](architecture.md#структура-очного-решения) — куда добавлять драйвер, походку, навигацию и камеры, кто собирает образы и какие части T2–T5 можно использовать повторно.
 - [ROS 2 на головном Jetson](Docs/GO1-ROS-INTERFACE.md) — контракт `go1_driver` и `go1_gait` для `/joint_states`, `/imu/data`, `/cmd_vel` и `/go1/joint_targets`.
 - [`go1_gait` в ROS 2](onsite/src/go1_gait/README.md#запуск-в-ros-2) — запуск узла B.R.U.T. на головном модуле и [офлайн-прогон в файл](onsite/src/go1_gait/README.md#офлайн-запуск).
+- [Первый запуск и стыковка Go1](Docs/GO1-INTEGRATION.md) — проверка связи, телеметрии и остановки.
 
 ## Головной Jetson · драйвер Go1
 
