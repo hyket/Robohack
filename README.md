@@ -23,6 +23,8 @@ ros2 run go1_driver go1_driver
 
 Для стендовой проверки управления выберите `mode=highlevel` или `mode=lowlevel` с источником `mock`. Первый режим читает `/cmd_vel`, второй также читает `/go1/joint_targets`. По умолчанию действия выполняет имитатор SDK. Для `highlevel` доступна сериализация FreeDog с отправкой только на `127.0.0.1`. [Режимы и тесты остановки](onsite/src/go1_driver/README.md#стендовые-режимы-управления) · [Проверка среды Jetson](onsite/src/go1_driver/README.md#проверка-среды-dog_hat)
 
+Для ручного картирования используйте отдельный узел штатной походки [manual_mapping](onsite/src/go1_driver/README.md#ручное-картирование). Он принимает `/cmd_vel` на головном Jetson.
+
 Картирование, локализацию на сохранённой карте и автономный проход Nav2 на головном Jetson запускает пакет [go1_navigation](onsite/src/go1_navigation/README.md).
 
 На двух Orin Nano [go1_cameras](onsite/src/go1_cameras/README.md) публикует JPEG с боковых камер Go1. Приём этих потоков, подключение D435 и сбор ID меток на головном Jetson описаны в [go1_aruco](onsite/src/go1_aruco/README.md).
