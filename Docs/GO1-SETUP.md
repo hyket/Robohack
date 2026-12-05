@@ -54,6 +54,23 @@ chronyc tracking
 
 Ожидаем выбранный источник `^* 192.168.88.50` и `Leap status: Normal`. В памятке также есть `chronyc waitsync 60 0.01` для ожидания остаточной коррекции до 10 мс. Этот порог применяется для диагностики Chrony. В случае скачкообразной коррекции времени её выполняют до запуска ROS 2 и записи. [Справочник Chrony](https://chrony-project.org/doc/4.2/chronyc.html)
 
+### Проверка доставки ROS 2 и записи
+
+Запустите ROS 2 на ноутбуке и головном Jetson с выданным командным `ROS_DOMAIN_ID`. Проверьте, что обнаружение узлов разрешено по сети, если до этого использовался режим только локального хоста. На `dog_hat` запустите пробный издатель на отдельном топике.
+
+```bash
+ros2 topic pub -r 2 /go1/first_slot_probe std_msgs/msg/String '{data: dog_hat}'
+```
+
+На ноутбуке дождитесь одного сообщения с помощью `ros2 topic echo --once /go1/first_slot_probe std_msgs/msg/String`, затем завершите пробный издатель. После запуска драйвера с аппаратным источником в `read_only` запишите несколько секунд телеметрии неподвижного Go1 на ноутбуке.
+
+```bash
+recording="go1-first-slot-$(date +%Y%m%d-%H%M%S)"
+ros2 bag record -s sqlite3 -o "$recording" /joint_states /imu/data
+```
+
+Завершите запись через `Ctrl+C` и выполните `ros2 bag info "$recording"`. У обоих топиков должно быть ненулевое число сообщений и ожидаемые типы `sensor_msgs/msg/JointState` и `sensor_msgs/msg/Imu`. В изолированном локальном ROS-домене ноутбука воспроизведите запись через `ros2 bag play "$recording"` и проверьте 12 суставов, наличие ориентации IMU и возрастающие метки времени. Для сообщений одного кадра SDK метки суставов и IMU должны совпасть. В записи первого слота достаточно двух топиков телеметрии. [Документация rosbag2 для Humble](https://raw.githubusercontent.com/ros2/rosbag2/humble/README.md#using-rosbag2)
+
 ## Что взять для драйверов
 
 - **Управление Go1.** В списке ресурсов дан Python-пакет FreeDog для low-level управления Go1, включая модели помимо EDU. ТЗ требует форк организаторов и его функции ограничения суставов и предотвращения самоколлизий. Перед управлением фиксируем выданную ревизию и проверяем в ней интерфейсы чтения состояния, штатной походки и защиты. Официальный `unitree_legged_sdk` в подборке описан как high-level SDK для всех моделей, с low-level для EDU. [FreeDog из памятки](https://github.com/cyberbanana777/free-dog-sdk) · [Официальный SDK Unitree](https://github.com/unitreerobotics/unitree_legged_sdk)

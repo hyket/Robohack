@@ -17,9 +17,12 @@ MAX_FRAME_AGE_NS = 200_000_000
 CAMERAS = ('camera', 'camera_chin', 'camera_left', 'camera_right', 'camera_rearDown')
 
 
-def create_marker_detector():
+def create_marker_detector(dictionary_name='DICT_4X4_50'):
     aruco = cv2.aruco
-    dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
+    dictionary_id = getattr(aruco, dictionary_name, None)
+    if not dictionary_name.startswith('DICT_') or not isinstance(dictionary_id, int):
+        raise ValueError(f'Unsupported ArUco dictionary: {dictionary_name}')
+    dictionary = aruco.getPredefinedDictionary(dictionary_id)
     detector_type = getattr(aruco, 'ArucoDetector', None)
     if detector_type is not None:
         parameters = aruco.DetectorParameters()

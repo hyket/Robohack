@@ -1,0 +1,17 @@
+/tf_static: &latched
+  history: keep_last
+  depth: 10
+  reliability: reliable
+  durability: transient_local
+/map: *latched
+/global_costmap/costmap: *latched
+/local_costmap/costmap: *latched
+/aruco/attempt_ids: *latched
+/scan: &sensor
+  history: keep_last
+  depth: 10
+  reliability: best_effort
+  durability: volatile
+/camera_left/image_raw/compressed: *sensor
+/camera_right/image_raw/compressed: *sensor
+/camera_front/image_raw/compressed: *sensor

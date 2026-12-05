@@ -23,6 +23,12 @@ ros2 run go1_driver go1_driver
 
 Для стендовой проверки управления выберите `mode=highlevel` или `mode=lowlevel` с источником `mock`. Первый режим читает `/cmd_vel`, второй также читает `/go1/joint_targets`. По умолчанию действия выполняет имитатор SDK. Для `highlevel` доступна сериализация FreeDog с отправкой только на `127.0.0.1`. [Режимы и тесты остановки](onsite/src/go1_driver/README.md#стендовые-режимы-управления) · [Проверка среды Jetson](onsite/src/go1_driver/README.md#проверка-среды-dog_hat)
 
+Картирование, локализацию на сохранённой карте и автономный проход Nav2 на головном Jetson запускает пакет [go1_navigation](onsite/src/go1_navigation/README.md).
+
+Подключение сжатых видеопотоков и сбор ID меток на головном Jetson описаны в [go1_aruco](onsite/src/go1_aruco/README.md).
+
+Общий запуск навигационной попытки, RViz2 и запись для сдачи описаны в [go1_bringup](onsite/src/go1_bringup/README.md).
+
 ## Заочный этап и симулятор
 
 Код команды работает в контейнере **Participant**. Отдельный **Simulator** моделирует Go1 и запускает испытание. Контейнеры обмениваются сообщениями через ROS 2.

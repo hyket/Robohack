@@ -2,10 +2,12 @@
 """T4 ROS adapter. Inputs only /imu/data, /scan, /clock."""
 from collections import deque
 import math
+import os
 import numpy as np
 import rclpy
 from rclpy.clock import JumpThreshold
 from rclpy.duration import Duration
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
@@ -14,8 +16,9 @@ from builtin_interfaces.msg import Time
 from sensor_msgs.msg import Imu, LaserScan
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import TransformStamped
-from tf2_ros import TransformBroadcaster
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from std_msgs.msg import String
+from rcl_interfaces.msg import ParameterDescriptor
 from scipy.spatial.transform import Rotation
 from core import Attitudes, Estimator, MAX_CORRECTION_AGE_S, project
 
@@ -33,16 +36,31 @@ def time_msg(stamp):
 
 
 class T4(Node):
-    def __init__(self):
-        super().__init__('t4_odometry', parameter_overrides=[Parameter('use_sim_time', value=True)])
-        self.declare_parameter('laser_offset', [.22, 0., .11])
-        self.offset = np.array(self.get_parameter('laser_offset').value)
+    def __init__(self, *, onsite=False):
+        overrides = [] if onsite else [Parameter('use_sim_time', value=True)]
+        super().__init__('t4_odometry', parameter_overrides=overrides)
+        if onsite and self.get_parameter('use_sim_time').value:
+            raise ValueError('Onsite odometry requires use_sim_time:=false')
+        default_offset = Parameter.Type.DOUBLE_ARRAY if onsite else [.22, 0., .11]
+        self.declare_parameter('laser_offset', default_offset, ParameterDescriptor(read_only=onsite))
+        try:
+            self.offset = np.array(self.get_parameter('laser_offset').value)
+        except ParameterUninitializedException as error:
+            raise ValueError('Onsite odometry requires the measured laser_offset:=[x,y,z]') from error
         if self.offset.shape != (3,) or not np.isfinite(self.offset).all():
             raise ValueError('laser_offset must contain three finite values')
         self.reset()
         self.pub = self.create_publisher(Odometry, '/odom', 20)
         self.correction = self.create_publisher(Time, '/t4/last_correction', 20)
         self.tf = TransformBroadcaster(self)
+        if onsite:
+            self.static_tf = StaticTransformBroadcaster(self)
+            mount = TransformStamped()
+            mount.header.stamp = self.get_clock().now().to_msg()
+            mount.header.frame_id, mount.child_frame_id = 'trunk', 'base_scan'
+            mount.transform.translation.x, mount.transform.translation.y, mount.transform.translation.z = map(float, self.offset)
+            mount.transform.rotation.w = 1.0
+            self.static_tf.sendTransform(mount)
         self.diag = self.create_publisher(String, '/t4/status', 10)
         self.create_subscription(Imu, '/imu/data', self.imu, qos_profile_sensor_data)
         self.create_subscription(LaserScan, '/scan', self.scan, qos_profile_sensor_data)
@@ -52,7 +70,8 @@ class T4(Node):
         )
         self.create_timer(.02, self.publish)
         self.create_timer(1., self.status)
-        self.get_logger().info('T4: lidar + IMU; /clock required; output 50 Hz simulation time')
+        source = 'system time' if onsite else 'simulation time from /clock'
+        self.get_logger().info(f'T4: lidar + IMU; output timer 50 Hz using {source}')
 
     def reset(self):
         self.attitudes, self.estimator = Attitudes(), Estimator()
@@ -162,13 +181,15 @@ class T4(Node):
 
 def main():
     rclpy.init()
-    node = T4()
+    node = None
     try:
+        node = T4(onsite=os.environ.get('ROBOHACK_ONSITE') == '1')
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.destroy_node()
+        if node is not None:
+            node.destroy_node()
         rclpy.try_shutdown()
 
 

@@ -1,5 +1,6 @@
 """Forward Nav2 commands only while the simulation and sensor data are current."""
 import math
+import os
 import time
 
 import rclpy
@@ -9,6 +10,7 @@ from nav_msgs.msg import Odometry
 from rclpy.clock import Clock, ClockType, JumpThreshold
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
+from rclpy.impl.implementation_singleton import rclpy_implementation
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
@@ -16,8 +18,10 @@ from sensor_msgs.msg import LaserScan
 
 
 class CommandGuard(Node):
-    def __init__(self):
-        super().__init__('t5_cmd_vel_guard', parameter_overrides=[Parameter('use_sim_time', value=True)])
+    def __init__(self, *, onsite=False):
+        overrides = [] if onsite else [Parameter('use_sim_time', value=True)]
+        super().__init__('t5_cmd_vel_guard', parameter_overrides=overrides)
+        self.onsite = onsite
         self.command = None
         self.source_received = None
         self.source_stamp = None
@@ -30,7 +34,8 @@ class CommandGuard(Node):
         self.forwarding = False
         self.publisher = self.create_publisher(Twist, '/cmd_vel', 1)
         self.create_subscription(Twist, '/cmd_vel_nav', self.on_source, 1)
-        self.create_subscription(Twist, '/t5/cmd_vel_unchecked', self.on_command, 1)
+        if not onsite:
+            self.create_subscription(Twist, '/t5/cmd_vel_unchecked', self.on_command, 1)
         self.create_subscription(Time, '/t4/last_correction', self.on_correction, 1)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self.on_odom, qos_profile_sensor_data)
@@ -59,6 +64,8 @@ class CommandGuard(Node):
         ) and stamp > self.last_invalidated_stamp:
             self.source_stamp = stamp
             self.source_received = time.monotonic()
+            if self.onsite:
+                self.on_command(msg)
 
     def on_command(self, msg):
         self.command = msg if self.source_stamp is not None and self.valid_command(msg) else None
@@ -95,7 +102,7 @@ class CommandGuard(Node):
 
         reason = None
         if self.clock_advanced is None or wall_time - self.clock_advanced > 0.5:
-            reason = '/clock stopped'
+            reason = 'ROS clock stopped' if self.onsite else '/clock stopped'
             self.invalidate_source(sim_time)
         elif self.scan_stamp is None or not -0.05 <= sim_time - self.scan_stamp <= 0.5:
             reason = '/scan is stale'
@@ -124,16 +131,21 @@ class CommandGuard(Node):
 
 def main():
     rclpy.init()
-    node = CommandGuard()
+    node = CommandGuard(onsite=os.environ.get('ROBOHACK_ONSITE') == '1')
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        if rclpy.ok():
-            node.publisher.publish(Twist())
-        node.destroy_node()
-        rclpy.try_shutdown()
+        try:
+            if rclpy.ok():
+                node.publisher.publish(Twist())
+        except rclpy_implementation.RCLError:
+            if rclpy.ok():
+                raise
+        finally:
+            node.destroy_node()
+            rclpy.try_shutdown()
 
 
 if __name__ == '__main__':
