@@ -1,6 +1,8 @@
 #include "detector.hpp"
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -40,9 +42,9 @@ public:
     ArucoNode()
         : Node("go1_aruco"),
           snapshot_(startup_parameter<bool>("snapshot_mode", false)),
-          detector_(startup_parameter<std::string>("dictionary", "DICT_4X4_50")) {
-        current_ = create_publisher<String>("/aruco/detections", 10);
-        summary_ = create_publisher<String>("/aruco/unique_ids", rclcpp::QoS(1).transient_local());
+          detector_(startup_parameter<std::string>("dictionary", "DICT_4X4_50")),
+          detections_(create_publisher<String>("/aruco/detections", 10)),
+          summary_(create_publisher<String>("/aruco/unique_ids", rclcpp::QoS(1).transient_local())) {
         summary_->publish(id_message(seen_));
 
         rclcpp::QoS input_qos = rclcpp::SensorDataQoS().keep_last(1);
@@ -56,24 +58,11 @@ public:
             subscribe("/camera/front/color/image_raw/compressed", input_qos);
             start_ = create_service<Trigger>("/aruco/start_attempt",
                 [this](Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
-                    if (active_) {
-                        response->message = "An attempt is already active";
-                        return;
-                    }
-                    attempt_start_ = now().nanoseconds();
-                    seen_.clear();
-                    active_ = true;
-                    summary_->publish(id_message(seen_));
-                    response->success = true;
-                    response->message = "ArUco attempt started";
+                    start_attempt(*response);
                 });
             finish_ = create_service<Trigger>("/aruco/finish_attempt",
                 [this](Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
-                    active_ = false;
-                    const auto final_ids = id_message(seen_);
-                    summary_->publish(final_ids);
-                    response->success = true;
-                    response->message = final_ids.data;
+                    finish_attempt(*response);
                 });
         }
     }
@@ -89,36 +78,71 @@ private:
     void subscribe(const std::string& topic, const rclcpp::QoS& qos) {
         inputs_.push_back(create_subscription<Frame>(
             topic, qos, [this, topic](Frame::ConstSharedPtr frame) {
-                try {
-                    const auto ids = detector_.detect(frame->data);
-                    if (ids.empty()) {
-                        return;
-                    }
-                    current_->publish(id_message(ids));
-                    // A frame buffered before the start service must not enter the new attempt.
-                    const auto stamp = rclcpp::Time(frame->header.stamp).nanoseconds();
-                    if (snapshot_ || (active_ && stamp >= attempt_start_)) {
-                        const auto previous_size = seen_.size();
-                        seen_.insert(ids.begin(), ids.end());
-                        if (seen_.size() != previous_size) {
-                            summary_->publish(id_message(seen_));
-                        }
-                    }
-                } catch (const std::exception& error) {
-                    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000,
-                        "Invalid frame on %s: %s", topic.c_str(), error.what());
-                }
+                process_frame(*frame, topic);
             }));
     }
 
-    bool snapshot_;
+    void start_attempt(Trigger::Response& response) {
+        if (attempt_start_) {
+            response.message = "An attempt is already active";
+            return;
+        }
+        attempt_start_ = now().nanoseconds();
+        seen_.clear();
+        summary_->publish(id_message(seen_));
+        response.success = true;
+        response.message = "ArUco attempt started";
+    }
+
+    void finish_attempt(Trigger::Response& response) {
+        attempt_start_.reset();
+        const auto final_ids = id_message(seen_);
+        summary_->publish(final_ids);
+        response.success = true;
+        response.message = final_ids.data;
+    }
+
+    void process_frame(const Frame& frame, const std::string& topic) {
+        std::vector<int> ids;
+        try {
+            ids = detector_.detect(frame.data);
+        } catch (const cv::Exception& error) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000,
+                "Invalid frame on %s: %s", topic.c_str(), error.what());
+            return;
+        }
+        if (ids.empty()) {
+            return;
+        }
+        detections_->publish(id_message(ids));
+        if (!snapshot_ && !belongs_to_attempt(frame)) {
+            return;
+        }
+        const auto previous_size = seen_.size();
+        seen_.insert(ids.begin(), ids.end());
+        if (seen_.size() != previous_size) {
+            summary_->publish(id_message(seen_));
+        }
+    }
+
+    bool belongs_to_attempt(const Frame& frame) const {
+        const auto& stamp = frame.header.stamp;
+        if (!attempt_start_ || stamp.sec < 0 || stamp.nanosec >= 1'000'000'000) {
+            return false;
+        }
+        // Compare capture time so queued frames from before the start cannot affect the score.
+        return rclcpp::Time(stamp).nanoseconds() >= *attempt_start_;
+    }
+
+    const bool snapshot_;
     MarkerDetector detector_;
-    bool active_ = false;
-    int64_t attempt_start_ = 0;
+    std::optional<int64_t> attempt_start_;
     std::set<int> seen_;
+    rclcpp::Publisher<String>::SharedPtr detections_;
+    rclcpp::Publisher<String>::SharedPtr summary_;
     std::vector<rclcpp::Subscription<Frame>::SharedPtr> inputs_;
-    rclcpp::Publisher<String>::SharedPtr current_, summary_;
-    rclcpp::Service<Trigger>::SharedPtr start_, finish_;
+    rclcpp::Service<Trigger>::SharedPtr start_;
+    rclcpp::Service<Trigger>::SharedPtr finish_;
 };
 }  // namespace
 

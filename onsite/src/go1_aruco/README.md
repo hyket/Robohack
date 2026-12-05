@@ -15,6 +15,8 @@ ros2 run go1_aruco aruco_node
 
 Выходы имеют тип `std_msgs/msg/String` и формат `{"ids":[3,42]}`. В `/aruco/detections` поступают ID каждого кадра с метками. В `/aruco/unique_ids` хранится отсортированный набор ID попытки, доступный поздним подписчикам через Reliable / Transient Local.
 
+Например, в одной попытке левая камера увидела `[7,42]`, а D435 увидела `[42]`. Второе обнаружение `42` попадёт в `/aruco/detections`. Итог `/aruco/unique_ids` останется `[7,42]`.
+
 1. Запустите запись rosbag, затем вызовите `ros2 service call /aruco/start_attempt std_srvs/srv/Trigger '{}'` непосредственно перед подачей цели в RViz2. Узел очищает итог предыдущей попытки и добавляет только метки из кадров со временем съёмки от начала новой попытки.
 2. После финиша или остановки вызовите `ros2 service call /aruco/finish_attempt std_srvs/srv/Trigger '{}'`. Ответ содержит итоговые ID. Сервис повторно публикует список для записи в bag. Остановите запись после получения ответа.
 3. Просмотреть последний итог можно командой `ros2 topic echo /aruco/unique_ids std_msgs/msg/String --qos-durability transient_local --once`. Запускайте новую попытку через сервис начала.

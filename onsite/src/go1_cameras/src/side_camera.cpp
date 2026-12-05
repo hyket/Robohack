@@ -13,6 +13,7 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using Image = sensor_msgs::msg::CompressedImage;
+constexpr int capture_fps = 30;
 
 class SideCamera : public rclcpp::Node {
 public:
@@ -28,13 +29,13 @@ public:
         const int fps = declare_parameter<int>("publish_fps", 10);
         jpeg_quality_ = declare_parameter<int>("jpeg_quality", 85);
         snapshot_ = declare_parameter<bool>("snapshot_mode", false);
-        if (device_ < 0 || frame_id_.empty() || fps < 1 || fps > 30 ||
+        if (device_ < 0 || frame_id_.empty() || fps < 1 || fps > capture_fps ||
             jpeg_quality_ < 1 || jpeg_quality_ > 100) {
             throw std::invalid_argument(
                 "Require a nonnegative device, nonempty frame_id, publish_fps in [1, 30] "
                 "and jpeg_quality in [1, 100]");
         }
-        period_ = std::chrono::nanoseconds(1s) / fps;
+        publish_period_ = std::chrono::nanoseconds(1s) / fps;
 
         rclcpp::QoS qos = rclcpp::SensorDataQoS().keep_last(1);
         if (snapshot_) {
@@ -49,7 +50,7 @@ public:
             throw std::runtime_error("Cannot open /dev/video" + std::to_string(device_));
         }
         camera.setRawFrameSize(cv::Size(1856, 800));
-        camera.setRawFrameRate(30);
+        camera.setRawFrameRate(capture_fps);
         if (!camera.startCapture()) {
             throw std::runtime_error("Unitree Camera SDK failed to start capture");
         }
@@ -70,23 +71,27 @@ private:
     void publish_frames(UnitreeCamera& camera) {
         cv::Mat frame;
         std::chrono::microseconds previous_stamp{};
-        auto deadline = Clock::now() + 5s;
-        auto next_publish = Clock::now();
+        auto last_fresh_frame = Clock::now();
+        auto next_publish = last_fresh_frame;
 
         while (rclcpp::ok()) {
             std::chrono::microseconds sdk_stamp{};
-            if (!camera.getRawFrame(frame, sdk_stamp) || frame.empty() ||
-                sdk_stamp <= 0us || sdk_stamp == previous_stamp) {
-                if (Clock::now() >= deadline) {
-                    throw std::runtime_error("No fresh camera frame received in 5 seconds");
+            // The SDK waits for a frame. Check elapsed time after it returns.
+            const bool received = camera.getRawFrame(frame, sdk_stamp);
+            const auto received_at = Clock::now();
+            if (!rclcpp::ok()) {
+                return;
+            }
+            if (!received || frame.empty() || sdk_stamp <= 0us || sdk_stamp == previous_stamp) {
+                if (received_at - last_fresh_frame >= 5s) {
+                    throw std::runtime_error("Camera SDK produced no fresh frames for 5 seconds");
                 }
                 std::this_thread::sleep_for(5ms);
                 continue;
             }
 
             previous_stamp = sdk_stamp;
-            const auto received_at = Clock::now();
-            deadline = received_at + 5s;
+            last_fresh_frame = received_at;
             if (received_at < next_publish) {
                 continue;
             }
@@ -108,10 +113,11 @@ private:
                 RCLCPP_INFO(get_logger(), "Published one JPEG (%zu bytes)", image.data.size());
                 return;
             }
-            if (received_at - next_publish >= period_) {
+            // Skip missed publishing slots after a long delay.
+            if (received_at - next_publish >= publish_period_) {
                 next_publish = received_at;
             }
-            next_publish += period_;
+            next_publish += publish_period_;
         }
     }
 
@@ -119,7 +125,7 @@ private:
     int jpeg_quality_;
     bool snapshot_;
     std::string frame_id_;
-    std::chrono::nanoseconds period_;
+    std::chrono::nanoseconds publish_period_;
     rclcpp::Publisher<Image>::SharedPtr publisher_;
 };
 }  // namespace

@@ -15,11 +15,7 @@
 
 inline auto marker_dictionary(const std::string& name) {
     using namespace cv::aruco;
-#if CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7
-    using DictionaryName = PredefinedDictionaryType;
-#else
-    using DictionaryName = PREDEFINED_DICTIONARY_NAME;
-#endif
+    using DictionaryName = decltype(DICT_4X4_50);
     static const std::unordered_map<std::string, DictionaryName> dictionaries{
         {"DICT_4X4_50", DICT_4X4_50}, {"DICT_4X4_100", DICT_4X4_100},
         {"DICT_4X4_250", DICT_4X4_250}, {"DICT_4X4_1000", DICT_4X4_1000},
@@ -42,29 +38,17 @@ class MarkerDetector {
 public:
     explicit MarkerDetector(const std::string& name = "DICT_4X4_50")
 #if CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7
-        : detector_(cv::aruco::getPredefinedDictionary(marker_dictionary(name))) {
+        : detector_(cv::aruco::getPredefinedDictionary(marker_dictionary(name)), parameters()) {}
 #else
-        : dictionary_(cv::aruco::getPredefinedDictionary(marker_dictionary(name))) {
+        : dictionary_(cv::aruco::getPredefinedDictionary(marker_dictionary(name))),
+          parameters_(cv::makePtr<cv::aruco::DetectorParameters>(parameters())) {}
 #endif
-        // Match the threshold and cell sampling settings of T5/aruco_node.py.
-        cv::aruco::DetectorParameters p;
-        p.adaptiveThreshWinSizeMin = 5;
-        p.adaptiveThreshWinSizeMax = 19;
-        p.adaptiveThreshWinSizeStep = 14;
-        p.minDistanceToBorder = 1;
-        p.perspectiveRemovePixelPerCell = 6;
-        p.perspectiveRemoveIgnoredMarginPerCell = 0.20;
-#if CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7
-        detector_.setDetectorParameters(p);
-#else
-        parameters_ = cv::makePtr<cv::aruco::DetectorParameters>(p);
-#endif
-    }
 
     std::vector<int> detect(const std::vector<uint8_t>& data) {
-        cv::Mat gray = cv::imdecode(data, cv::IMREAD_GRAYSCALE);
-        if (gray.empty())
+        const auto gray = cv::imdecode(data, cv::IMREAD_GRAYSCALE);
+        if (gray.empty()) {
             CV_Error(cv::Error::StsBadArg, "Cannot decode compressed frame");
+        }
         std::vector<std::vector<cv::Point2f>> corners;
         std::vector<int> ids;
 #if CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7
@@ -78,6 +62,18 @@ public:
     }
 
 private:
+    static cv::aruco::DetectorParameters parameters() {
+        // Use the same threshold and cell sampling settings as T5/aruco_node.py.
+        cv::aruco::DetectorParameters options;
+        options.adaptiveThreshWinSizeMin = 5;
+        options.adaptiveThreshWinSizeMax = 19;
+        options.adaptiveThreshWinSizeStep = 14;
+        options.minDistanceToBorder = 1;
+        options.perspectiveRemovePixelPerCell = 6;
+        options.perspectiveRemoveIgnoredMarginPerCell = 0.20;
+        return options;
+    }
+
 #if CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7
     cv::aruco::ArucoDetector detector_;
 #else

@@ -76,6 +76,14 @@ docker pull --platform linux/amd64 "$SIM_IMAGE"
 
 ## Камеры и ArUco на физическом Go1
 
+### Где читать код
+
+1. `side_camera.cpp` получает стереокадр от SDK, сохраняет время съёмки и отправляет JPEG в топик левой или правой камеры. [Драйвер боковых камер](onsite/src/go1_cameras/src/side_camera.cpp)
+2. `detector.hpp` декодирует JPEG в изображение в оттенках серого, ищет метки через OpenCV и возвращает список ID кадра. [Распознавание меток](onsite/src/go1_aruco/src/detector.hpp)
+3. `aruco_node.cpp` слушает обе боковые камеры и D435. В `process_frame` узел публикует ID кадра, а во время попытки добавляет новые ID в общий список. [Узел ROS 2](onsite/src/go1_aruco/src/aruco_node.cpp)
+
+### Запуск и запись
+
 На обеих корпусных Jetson Orin Nano используется один образ `robohack/go1-cameras:onsite`. Передайте `GO1_CAMERA_SIDE=left` или `right`, номер `GO1_CAMERA_DEVICE` для соответствующего `/dev/videoN` и назначенный `ROS_DOMAIN_ID`. [Сборка образа, команда запуска и проверка на стенде](onsite/src/go1_cameras/README.md)
 
 На головном Jetson соберите детектор и установите для драйвера D435 плагин `compressed_image_transport`. Запустите оба узла в отдельных терминалах с тем же `ROS_DOMAIN_ID`. [Драйвер D435](https://github.com/realsenseai/realsense-ros) · [Сборка детектора](onsite/src/go1_aruco/README.md)
