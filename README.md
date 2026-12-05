@@ -11,6 +11,47 @@
 
 ## Головной Jetson · драйвер Go1
 
+### Первый запуск с Docker
+
+[Dockerfile головного Jetson](onsite/deploy/Dockerfile.jetson) собирает `go1_driver` для пассивного приёма телеметрии. Декодер ставится из релизного wheel FreeDog Beta 3 для Linux ARM64 и Python 3.10. База для этого запуска — ARM64 ROS 2 Humble на Ubuntu 22.04 из каталога площадки. [Образы площадки](Docs/GO1-SETUP.md#какие-docker-образы-брать)
+
+На компьютере сборки из корня репозитория подставьте имя выданного проекта Harbor и тег версии. Последний аргумент команды указывает папку с исходниками драйвера.
+
+```bash
+export IMAGE='registry.lab.home.arpa/ИМЯ_ПРОЕКТА/go1-head:static-v1'
+docker buildx build --platform linux/arm64 --load \
+  -f onsite/deploy/Dockerfile.jetson -t "$IMAGE" onsite/src/go1_driver
+```
+
+Если базовый образ доступен через локальный Harbor, в команду сборки можно добавить `--build-arg ROS_BASE=registry.lab.home.arpa/base_images/ros2-base-humble-arm64:v1.0.1`. Опубликуйте собранный образ из сети с доступом к Harbor.
+
+```bash
+docker login registry.lab.home.arpa
+docker push "$IMAGE"
+```
+
+На `dog_hat` задайте то же значение `IMAGE` и скачайте образ.
+
+```bash
+docker pull "$IMAGE"
+```
+
+Задайте командный `ROS_DOMAIN_ID`, локальный `GO1_RX_IP`, порт приёма `GO1_RX_PORT` и IP отправителя `GO1_TX_IP`. Запустите контейнер с сетью Jetson, чтобы драйвер мог принимать входящий `LowState`.
+
+```bash
+docker run --rm -it --network host \
+  -e "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:?задайте домен команды}" -e ROS_LOCALHOST_ONLY=0 \
+  "$IMAGE" ros2 run go1_driver go1_driver --ros-args \
+  -p mode:=read_only -p telemetry_source:=freedog_udp -p use_sim_time:=false \
+  -p "freedog_bind_ip:=${GO1_RX_IP:?задайте IP приёма}" \
+  -p "freedog_port:=${GO1_RX_PORT:?задайте порт приёма}" \
+  -p "freedog_peer_ip:=${GO1_TX_IP:?задайте IP отправителя}"
+```
+
+Узел публикует `/joint_states` и `/imu/data`. Запишите оба топика с ноутбука в командном ROS-домене. [Проверка и запись телеметрии](Docs/GO1-INTEGRATION.md#2-принять-телеметрию)
+
+### Стенд с ROS 2 Humble
+
 Первую версию `go1_driver` можно запустить на стенде с ROS 2 Humble. Режим `read_only` выбран по умолчанию и публикует тестовые данные в `/joint_states` и `/imu/data` с целевой частотой 50 Гц. Соберите пакет и запустите узел из корня репозитория в Linux.
 
 ```bash
