@@ -99,6 +99,10 @@ def navigation(share, radius, survey_route, context):
                 ('navigate_to_pose', '/go1_navigation/navigate_leg'),
                 ('goal_pose', '/go1_navigation/leg_goal_pose'),
             ])
+            # Humble resolves the three action services and two topics separately.
+            for endpoint in ('send_goal', 'get_result', 'cancel_goal', 'feedback', 'status'):
+                remappings.append((f'navigate_to_pose/_action/{endpoint}',
+                                   f'/go1_navigation/navigate_leg/_action/{endpoint}'))
         actions.append(Node(
             package=package, executable=server, name=server, output='screen',
             parameters=[params, overrides],

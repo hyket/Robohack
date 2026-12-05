@@ -12,4 +12,8 @@ install(FILES "${repo_root}/T5/slam_params.yaml" DESTINATION share/${PROJECT_NAM
 install(FILES "${repo_root}/T5/cmd_vel_guard.py" DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS survey.py DESTINATION lib/${PROJECT_NAME} RENAME wall_survey)
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_pytest_test(survey_routing test/test_survey_routing.py TIMEOUT 60)
+endif()
 ament_package()
