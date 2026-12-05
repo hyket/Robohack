@@ -1,0 +1,9 @@
+spawn bash /private/tmp/robohack-go1.tsC89N/record-go1-15s-poll.sh
+Подключаемся по SSH к team1@10.10.1.200
+team1@10.10.1.200's password: 
+SSH подключён. Проверяем образ на Jetson.
+Образ найден. Опрос нулевым mode=0 на 50 Гц, запись 15 секунд. Робот лёжа.
+192.168.123.10:8007 — UDP-пакетов: 442
+Отправлено запросов mode=0: 750; валидных свежих LowState: 441; отклонено: 1
+На Mac сохранено кадров: 441
+Файл: /private/tmp/robohack-go1.tsC89N/go1-lowstate-poll-20261205T171000Z-UB9T8m.jsonl
