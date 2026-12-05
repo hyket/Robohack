@@ -8,6 +8,23 @@
 - [ROS 2 на головном Jetson](Docs/GO1-ROS-INTERFACE.md) — контракт `go1_driver` и `go1_gait` для `/joint_states`, `/imu/data`, `/cmd_vel` и `/go1/joint_targets`.
 - [`go1_gait` в ROS 2](onsite/src/go1_gait/README.md#запуск-в-ros-2) — запуск узла B.R.U.T. на головном модуле и [офлайн-прогон в файл](onsite/src/go1_gait/README.md#офлайн-запуск).
 
+## Головной Jetson · драйвер Go1
+
+Первую версию `go1_driver` можно запустить на стенде с ROS 2 Humble. Режим `read_only` выбран по умолчанию и публикует тестовые данные в `/joint_states` и `/imu/data` с целевой частотой 50 Гц. Соберите пакет и запустите узел из корня репозитория в Linux.
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=56
+cd onsite
+colcon build --packages-select go1_driver
+source install/local_setup.bash
+ros2 run go1_driver go1_driver
+```
+
+Этот запуск использует имитатор SDK. Источник `freedog_udp` принимает уже доступный поток телеметрии на `dog_hat`. Для первого запуска на площадке нужны подтверждённая ревизия FreeDog, адрес отправителя и параметры приёма UDP. [Параметры запуска, стендовая проверка и пример сообщений](onsite/src/go1_driver/README.md)
+
+Для стендовой проверки управления выберите `mode=highlevel` или `mode=lowlevel` с источником `mock`. Первый режим читает `/cmd_vel`, второй также читает `/go1/joint_targets`. По умолчанию действия выполняет имитатор SDK. Для `highlevel` доступна сериализация FreeDog с отправкой только на `127.0.0.1`. [Режимы и тесты остановки](onsite/src/go1_driver/README.md#стендовые-режимы-управления) · [Проверка среды Jetson](onsite/src/go1_driver/README.md#проверка-среды-dog_hat)
+
 ## Заочный этап и симулятор
 
 Код команды работает в контейнере **Participant**. Отдельный **Simulator** моделирует Go1 и запускает испытание. Контейнеры обмениваются сообщениями через ROS 2.

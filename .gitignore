@@ -4,6 +4,10 @@ __pycache__/
 *.py[cod]
 .ruff_cache/
 
+/onsite/build/
+/onsite/install/
+/onsite/log/
+
 # Local copy of the public simulator.
 /output/simulator/
 /T3/go1-simulator-public-*
