@@ -74,18 +74,30 @@ docker pull --platform linux/amd64 "$SIM_IMAGE"
 
 Порядок отправки коммита и проверенного образа заочного этапа находится в [инструкции T1](T1/README.md#публикация).
 
-### Боковые камеры и ArUco на физическом Go1
+## Камеры и ArUco на физическом Go1
 
-В камерном образе на штатном модуле из каталога `onsite` выполните
-`colcon build --packages-select go1_snapshot` и `source install/setup.bash`.
-Запуск для левой камеры:
+На обеих корпусных Jetson Orin Nano используется один образ `robohack/go1-cameras:onsite`. Передайте `GO1_CAMERA_SIDE=left` или `right`, номер `GO1_CAMERA_DEVICE` для соответствующего `/dev/videoN` и назначенный `ROS_DOMAIN_ID`. [Сборка образа, команда запуска и проверка на стенде](onsite/src/go1_cameras/README.md)
+
+На головном Jetson соберите детектор и установите для драйвера D435 плагин `compressed_image_transport`. Запустите оба узла в отдельных терминалах с тем же `ROS_DOMAIN_ID`. [Драйвер D435](https://github.com/realsenseai/realsense-ros) · [Сборка детектора](onsite/src/go1_aruco/README.md)
 
 ```bash
-ros2 run go1_snapshot snapshot --ros-args -r __ns:=/camera/left -p device:=0 -p frame_id:=left_side_camera
+ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=front
+ros2 run go1_aruco aruco_node
 ```
 
-Для правой стороны задайте `/camera/right` и `right_side_camera`. Номер устройства
-уточняется на стенде. Узел публикует один JPEG в топик `image_raw/compressed`
-своего пространства имён. На головном модуле запустите
-[go1_aruco](onsite/src/go1_aruco/README.md) с параметром `snapshot_mode:=true`
-для чтения сохранённого кадра. Результаты: `/aruco/detections` и `/aruco/unique_ids`.
+| Источник | Топик | Тип |
+| --- | --- | --- |
+| Левая Jetson Orin Nano | `/camera/left/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` |
+| Правая Jetson Orin Nano | `/camera/right/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` |
+| Передняя D435 на головном Jetson | `/camera/front/color/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` |
+| Детектор на головном Jetson | `/aruco/detections`, `/aruco/unique_ids` | `std_msgs/msg/String` |
+
+На ноутбуке в RViz2 добавьте три отображения **Image** с транспортом **compressed**. В поле **Topic** укажите базовое имя из таблицы без суффикса `/compressed`. Для боковых потоков выберите **Best Effort**. Для пробной записи камер выполните:
+
+```bash
+ros2 bag record -o go1_video_check \
+  /camera/left/image_raw/compressed /camera/right/image_raw/compressed \
+  /camera/front/color/image_raw/compressed /aruco/detections /aruco/unique_ids
+```
+
+Проведите [пробную попытку с ArUco](onsite/src/go1_aruco/README.md#учёт-за-попытку), остановите запись, проверьте количество сообщений через `ros2 bag info go1_video_check` и откройте три видео в RViz2 при `ros2 bag play go1_video_check`. Для зачётной записи добавьте все [обязательные навигационные топики](Docs/ONSITE.md#сдача-решения).

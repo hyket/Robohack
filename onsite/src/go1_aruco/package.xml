@@ -2,13 +2,15 @@
 <package format="3">
   <name>go1_aruco</name>
   <version>0.1.0</version>
-  <description>Detect ArUco markers in compressed Go1 side camera frames.</description>
+  <description>Detect ArUco markers in compressed Go1 camera frames.</description>
   <maintainer email="maintainer@example.org">Robohack team</maintainer>
   <license>TODO</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>libopencv-dev</depend>
   <depend>libopencv-contrib-dev</depend>
   <export><build_type>ament_cmake</build_type></export>

@@ -2,10 +2,10 @@
 #include <iostream>
 #include <stdexcept>
 
-void check(SideMarkerDetector& detector, const std::vector<int>& markers,
-           const std::vector<int>& expected) {
+void check(MarkerDetector& detector, const std::vector<int>& markers,
+           const std::vector<int>& expected, const std::string& name = "DICT_4X4_50") {
     cv::Mat scene(360, 1000, CV_8UC1, cv::Scalar(242));
-    auto dictionary = cv::aruco::getPredefinedDictionary(cv::aruco::DICT_4X4_50);
+    auto dictionary = cv::aruco::getPredefinedDictionary(marker_dictionary(name));
     int x = 40;
     for (int id : markers) {
         cv::Mat marker;
@@ -24,7 +24,7 @@ void check(SideMarkerDetector& detector, const std::vector<int>& markers,
 }
 
 int main() {
-    SideMarkerDetector detector;
+    MarkerDetector detector;
     check(detector, {7}, {7});
     check(detector, {42, 3, 42}, {3, 42});
     check(detector, {}, {});
@@ -33,6 +33,14 @@ int main() {
         return 1;
     } catch (const cv::Exception&) {
         check(detector, {49}, {49});
+    }
+    MarkerDetector other_dictionary("DICT_5X5_100");
+    check(other_dictionary, {65}, {65}, "DICT_5X5_100");
+    try {
+        MarkerDetector invalid_dictionary("unknown");
+        return 1;
+    } catch (const std::invalid_argument&) {
+        // Configuration errors must surface before subscribing to camera frames.
     }
     std::cout << "JPEG marker, duplicate, blank and corrupt-frame checks passed\n";
 }
