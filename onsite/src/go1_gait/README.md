@@ -1,10 +1,24 @@
-# go1_gait · офлайн-прогон B.R.U.T.
+# go1_gait · адаптер B.R.U.T. для Go1
 
-Пакет читает последовательность сообщений по [контракту ROS 2](../../../Docs/GO1-ROS-INTERFACE.md) и записывает `/go1/joint_targets` в JSONL. Для запуска из репозитория достаточно Python 3 и NumPy. Первая версия пишет цели в файл. Она использует `T3/policy.py` и веса `v6-last-two-8` из [каталога T3](../../../T3/MODELS.md#v6-last-two-8).
+Узел получает `/joint_states`, `/imu/data` и `/cmd_vel`, вычисляет 12 суставных целей и публикует `/go1/joint_targets`. Те же проверки и инференс используются при офлайн-прогоне JSONL. Пакет загружает `T3/policy.py` и веса `v6-last-two-8`. [Контракт ROS 2](../../../Docs/GO1-ROS-INTERFACE.md) · [Модель](../../../T3/MODELS.md#v6-last-two-8)
 
-## Запуск
+## Запуск в ROS 2
 
-Из корня Robohack выполните команду с новым путём для результата.
+Из корня Robohack с установленным ROS 2 Humble и NumPy выполните команды в Bash. Для работы на стенде задайте изолированный `ROS_DOMAIN_ID`, на площадке — выделенный команде домен.
+
+```bash
+source /opt/ros/humble/setup.bash
+cd onsite
+colcon build --packages-select go1_gait
+source install/setup.bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 ros2 run go1_gait go1_gait
+```
+
+Узел считает возраст меток по системным часам и проверяет интервалы приёма монотонными часами. Цикл инференса использует монотонный таймер. При обратном скачке системного времени узел сбрасывает историю и ждёт новые входы. QoS топиков соответствует контракту. Применение целей к приводам, ограничения и остановку выполняет `go1_driver`.
+
+## Офлайн-запуск
+
+Из корня Robohack выполните команду с Python 3, NumPy и новым путём для результата.
 
 ```bash
 PYTHONPATH="$PWD/onsite/src/go1_gait" python3 -m go1_gait.replay \
@@ -23,7 +37,8 @@ PYTHONPATH="$PWD/onsite/src/go1_gait" python3 -m go1_gait.replay \
 ## Проверки
 
 ```bash
-PYTHONPATH="$PWD/onsite/src/go1_gait" python3 -m unittest discover -s onsite/src/go1_gait/test
+PYTHONPATH="$PWD/onsite/src/go1_gait" python3 -m unittest discover \
+  -s onsite/src/go1_gait/test -p test_replay.py
 ```
 
-На ROS 2 Humble пакет входит в workspace `onsite/` и собирается командой `colcon build --packages-select go1_gait` из этого workspace. Установленная Python-команда остаётся `python3 -m go1_gait.replay` после подключения `install/setup.bash`.
+Из `onsite/` после сборки выполните `colcon test --packages-select go1_gait --return-code-on-test-failure`. Проверка обмена ROS 2 работает на loopback, в отдельном домене и с тестовыми именами топиков. Установленный офлайн-прогон доступен через `python3 -m go1_gait.replay` после подключения `install/setup.bash`.

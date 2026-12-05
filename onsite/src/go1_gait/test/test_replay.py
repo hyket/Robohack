@@ -1,6 +1,7 @@
 import math
 import unittest
 
+from go1_gait.core import Gait
 from go1_gait.replay import replay
 
 
@@ -138,11 +139,17 @@ class ReplayTest(unittest.TestCase):
         )
 
     def test_drops_invalid_telemetry_before_using_a_valid_pair(self):
+        invalid_imu = imu(0, 0)
+        invalid_imu['message']['angular_velocity'] = {'x': math.nan, 'y': 0.0, 'z': 0.0}
+        invalid_joints = joints(0, 0)
+        invalid_joints['message']['effort'] = [0.0] * 12
         invalid_pairs = {
             "reordered joints": [joints(0, 0, names=JOINT_NAMES[::-1]), imu(0, 0)],
             "short position array": [joints(0, 0, positions=POSITIONS[:-1]), imu(0, 0)],
             "nonfinite position": [joints(0, 0, positions=(math.nan,) + POSITIONS[1:]), imu(0, 0)],
             "missing orientation": [joints(0, 0), imu(0, 0, covariance_start=-1)],
+            "nonfinite gyroscope": [joints(0, 0), invalid_imu],
+            "unexpected effort": [invalid_joints, imu(0, 0)],
         }
         for scenario, pair in invalid_pairs.items():
             with self.subTest(scenario=scenario):
@@ -179,6 +186,8 @@ class ReplayTest(unittest.TestCase):
         events = [joints(0, 0), imu(0, 0), twist(0), twist(10)]
         for receive_ms in range(20, 281, 20):
             events.extend([joints(receive_ms, receive_ms), imu(receive_ms, receive_ms)])
+            if receive_ms == 240:
+                events.append(twist(240, forward=1e100))
         events.append(twist(280))
 
         targets = list(replay(events, policy))
@@ -194,6 +203,46 @@ class ReplayTest(unittest.TestCase):
 
         self.assert_target_times(targets, (0, 20, 60))
         self.assertEqual(self.positions(targets[-1]), self.positions(targets[0]))
+
+
+class GaitTimingTest(unittest.TestCase):
+    def setUp(self):
+        self.gait = Gait(StatefulPolicy())
+
+    def receive(self, event, ros_ms, steady_ms):
+        self.gait.receive(event['topic'], event['message'], START + ros_ms * MS, steady_ms * MS)
+
+    def test_monotonic_clock_expires_stale_half_pair_and_complete_observation(self):
+        self.receive(twist(0), 0, 0)
+        self.receive(joints(0, 0), 0, 0)
+        self.receive(imu(0, 0), 0, 100)
+        self.assertIsNone(self.gait.tick(START, 100 * MS))
+
+        self.receive(joints(10, 10), 10, 110)
+        self.receive(imu(10, 10), 10, 115)
+        self.assertIsNotNone(self.gait.tick(START + 10 * MS, 209 * MS))
+        self.assertIsNone(self.gait.tick(START + 10 * MS, 210 * MS))
+
+    def test_monotonic_clock_expires_twist_while_ros_time_advances_slowly(self):
+        self.receive(twist(0), 0, 0)
+        self.receive(joints(10, 10), 10, 200)
+        self.receive(imu(10, 10), 10, 200)
+        self.assertIsNotNone(self.gait.tick(START + 10 * MS, 249 * MS))
+        self.assertIsNone(self.gait.tick(START + 10 * MS, 250 * MS))
+
+    def test_backward_ros_clock_requires_fresh_telemetry_and_twist(self):
+        self.receive(twist(0), 0, 0)
+        self.receive(joints(0, 0), 0, 0)
+        self.receive(imu(0, 0), 0, 0)
+        first = self.gait.tick(START, 0)
+        self.assertIsNotNone(first)
+
+        self.assertIsNone(self.gait.tick(START - 10 * MS, 20 * MS))
+        self.receive(joints(-10, -10), -10, 20)
+        self.receive(imu(-10, -10), -10, 20)
+        self.assertIsNone(self.gait.tick(START - 10 * MS, 20 * MS))
+        self.receive(twist(30), 0, 30)
+        self.assertEqual(self.gait.tick(START, 30 * MS), first)
 
 
 if __name__ == "__main__":

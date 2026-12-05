@@ -5,12 +5,7 @@ from itertools import groupby
 import json
 from pathlib import Path
 
-from T3 import policy as t3_policy
-
-from .core import CMD_VEL, IMU, JOINT_NAMES, JOINT_STATES, JOINT_TARGETS, NS_PER_SECOND, Gait
-
-
-CHECKPOINT = Path(t3_policy.__file__).with_name('checkpoints') / 'B.R.U.T.npz'
+from .core import CMD_VEL, IMU, JOINT_STATES, JOINT_TARGETS, PERIOD_NS, Gait, load_policy, target_message
 
 
 def event_time(event):
@@ -23,27 +18,12 @@ def event_time(event):
 
 
 def target_event(now_ns, angles):
-    sec, nanosec = divmod(now_ns, NS_PER_SECOND)
-    return {
-        'time_ns': now_ns,
-        'topic': JOINT_TARGETS,
-        'message': {
-            'header': {'stamp': {'sec': sec, 'nanosec': nanosec}, 'frame_id': ''},
-            'joint_names': list(JOINT_NAMES),
-            'points': [{
-                'positions': angles,
-                'velocities': [],
-                'accelerations': [],
-                'effort': [],
-                'time_from_start': {'sec': 0, 'nanosec': 0},
-            }],
-        },
-    }
+    return {'time_ns': now_ns, 'topic': JOINT_TARGETS, 'message': target_message(now_ns, angles)}
 
 
 def replay(events, policy):
     gait = Gait(policy)
-    period = t3_policy.PERIOD_NS
+    period = PERIOD_NS
     next_tick = previous_time = None
     for now_ns, pending in groupby(events, key=event_time):
         if next_tick is None:
@@ -53,7 +33,7 @@ def replay(events, policy):
         previous_time = now_ns
 
         while next_tick < now_ns:
-            angles = gait.tick(next_tick)
+            angles = gait.tick(next_tick, next_tick)
             if angles is None:
                 # With no new inputs, an idle gait stays idle until the next event.
                 next_tick += (now_ns - next_tick + period - 1) // period * period
@@ -67,10 +47,10 @@ def replay(events, policy):
             if not isinstance(topic, str) or not isinstance(message, dict):
                 raise ValueError('expected a topic string and message object')
             if topic in (JOINT_STATES, IMU, CMD_VEL):
-                gait.receive(topic, message, now_ns)
+                gait.receive(topic, message, now_ns, now_ns)
 
         if next_tick == now_ns:
-            angles = gait.tick(now_ns)
+            angles = gait.tick(now_ns, now_ns)
             if angles is not None:
                 yield target_event(now_ns, angles)
             next_tick += period
@@ -92,7 +72,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     count = 0
     try:
-        policy = t3_policy.WalkTheseWays(CHECKPOINT)
+        policy = load_policy()
         with args.input.open(encoding='utf-8') as source:
             output = args.output.open('x', encoding='utf-8')
             try:
@@ -100,8 +80,8 @@ def main(argv=None):
                     for target in replay(read_events(source), policy):
                         output.write(json.dumps(target, allow_nan=False) + '\n')
                         count += 1
-            except (OSError, ValueError):
-                args.output.unlink()
+            except BaseException:
+                args.output.unlink(missing_ok=True)
                 raise
     except (OSError, ValueError) as error:
         parser.exit(1, f'{parser.prog}: {error}\n')
