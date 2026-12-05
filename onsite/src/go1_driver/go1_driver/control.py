@@ -1,3 +1,4 @@
+from logging import getLogger
 from math import isfinite
 
 from .telemetry import JOINT_NAMES
@@ -5,6 +6,7 @@ from .telemetry import JOINT_NAMES
 
 _STATE_TIMEOUT_NS = 100_000_000
 _VELOCITY_TIMEOUT_NS = 250_000_000
+_LOGGER = getLogger(__name__)
 
 
 def _fresh(received_at, now_ns, timeout_ns):
@@ -16,7 +18,7 @@ def _fresh_stamp(stamp_ns, ros_ns):
 
 
 class BenchControl:
-    """Apply the ROS input contract to the mock SDK on a single executor thread."""
+    """Apply the ROS input contract to a bench SDK on a single executor thread."""
 
     def __init__(self, mode, sdk, kp=0.0, kd=0.0):
         if mode not in ("highlevel", "lowlevel"):
@@ -52,8 +54,9 @@ class BenchControl:
 
         if (x, y, yaw) == (0.0, 0.0, 0.0):
             if self._moving:
-                self._sdk.stop("zero_velocity")
-            self._moving = False
+                self._request_stop("zero_velocity")
+                if self._latched:
+                    return
             self._armed = True
             self._started_ros = None
             self._velocity = None
@@ -135,6 +138,13 @@ class BenchControl:
         return not self._latched
 
     def _trip(self, reason):
-        self._moving = False
         self._latched = True
-        self._sdk.stop(reason)
+        self._request_stop(reason)
+
+    def _request_stop(self, reason):
+        self._moving = False
+        try:
+            self._sdk.stop(reason)
+        except (OverflowError, OSError, ValueError):
+            self._latched = True
+            _LOGGER.exception("Bench stop failed (%s). Motion is latched.", reason)

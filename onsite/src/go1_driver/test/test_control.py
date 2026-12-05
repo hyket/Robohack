@@ -91,6 +91,34 @@ class TestBenchControl(unittest.TestCase):
         self.sdk.send_velocity.assert_called_once()
         self.assertEqual(self.sdk.stop_count, 1)
 
+    def _assert_failed_stop_latches(self, stop, reason):
+        self.control = BenchControl("highlevel", self.sdk)
+        self._telemetry()
+        self._velocity(_ZERO)
+        self._velocity()
+        self._step()
+        self.sdk.stop = Mock(side_effect=OSError("test stop failure"))
+
+        with self.assertLogs("go1_driver.control", level="ERROR"):
+            stop()
+        self._telemetry()
+        self._velocity(_ZERO)
+        self._velocity()
+        self._step()
+
+        self.sdk.stop.assert_called_once_with(reason)
+        self.assertEqual(self.sdk.command_count, 1)
+
+    def test_failed_normal_stop_latches(self):
+        self._assert_failed_stop_latches(lambda: self._velocity(_ZERO), "zero_velocity")
+
+    def test_failed_protective_stop_latches(self):
+        def expire_telemetry():
+            self._advance(100)
+            self._step()
+
+        self._assert_failed_stop_latches(expire_telemetry, "telemetry_timeout")
+
     def test_lowlevel_requires_target_computed_after_each_motion_transition(self):
         self._start_lowlevel()
         old_stamp = self.ros_ns
