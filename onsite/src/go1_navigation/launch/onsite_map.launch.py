@@ -3,11 +3,10 @@
 from pathlib import Path
 from math import isfinite
 import os
-import sys
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, Shutdown
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -27,10 +26,10 @@ def setup(context):
     survey_route = LaunchConfiguration('survey_route').perform(context)
     if survey_route and mode != 'navigate':
         raise ValueError('survey_route requires mode:=navigate')
-    odometry = ExecuteProcess(
-        cmd=[sys.executable, str(share / 'odometry' / 'node.py'), '--ros-args',
-             '-p', f'laser_offset:={offset}'],
-        additional_env={'ROBOHACK_ONSITE': '1'}, output='screen',
+    odometry = Node(
+        package='go1_navigation', executable='go1_odometry',
+        ros_arguments=['-p', f'laser_offset:={offset}'],
+        output='screen',
         on_exit=required_process_exited,
     )
     if mode == 'mapping':
@@ -77,9 +76,9 @@ def navigation(share, radius, survey_route, context):
         ('nav2_bt_navigator', 'bt_navigator', {}, False),
     ]
     actions = [
-        ExecuteProcess(
-            cmd=[sys.executable, str(share / 'navigation' / 'cmd_vel_guard.py')],
-            additional_env={'ROBOHACK_ONSITE': '1'}, output='screen',
+        Node(
+            package='go1_navigation', executable='cmd_vel_guard',
+            output='screen',
             on_exit=required_process_exited,
         )
     ]

@@ -67,7 +67,7 @@ DDS_CONFIG=/absolute/path/to/cyclonedds.xml
 DDS_XML="$(cat "$DDS_CONFIG")"
 DOMAIN=181
 FRAMES="$(mktemp -d)"
-install -m 644 "$ROBOHACK_ROOT/T5/"{aruco_preview,aruco_node}.py "$FRAMES/"
+install -m 644 "$ROBOHACK_ROOT/T5/"{aruco_preview,aruco_node,marker_detector}.py "$FRAMES/"
 printf 'FRAMES=%s\n' "$FRAMES"
 
 sudo podman run --rm --read-only --network "container:$SIM" --user "$(id -u):$(id -g)" \

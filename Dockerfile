@@ -83,7 +83,7 @@ COPY T2/safety_block.py T2/collision_guard.py \
 COPY T2/README.md /usr/local/share/doc/t2/
 COPY --from=t5_plugins /opt/t5_plugins /opt/t5_plugins
 COPY T4/core.py T4/node.py /opt/t4/
-COPY T5/aruco_node.py T5/cmd_vel_guard.py T5/t5.launch.py T5/nav2_params.yaml \
+COPY T5/marker_detector.py T5/aruco_node.py T5/cmd_vel_guard.py T5/t5.launch.py T5/nav2_params.yaml \
     T5/navigate_to_pose.xml T5/slam_params.yaml /opt/t5/
 ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     PYTHONPATH=/opt/t2 \

@@ -129,9 +129,11 @@ class CommandGuard(Node):
             self.publisher.publish(self.command)
 
 
-def main():
+def main(*, onsite=None):
+    if onsite is None:
+        onsite = os.environ.get('ROBOHACK_ONSITE') == '1'
     rclpy.init()
-    node = CommandGuard(onsite=os.environ.get('ROBOHACK_ONSITE') == '1')
+    node = CommandGuard(onsite=onsite)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

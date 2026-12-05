@@ -84,6 +84,11 @@ def main():
         measured = last_pose.pose.pose.position
         assert abs(measured.x - 0.4) < 0.03 and abs(measured.y) < 0.03, measured
         stamp = Time.from_msg(last_pose.header.stamp)
+        # /odom and /tf arrive on separate subscriptions. Drain callbacks for
+        # this exact timestamp before comparing their values.
+        deadline = time.monotonic() + 0.5
+        while not buffer.can_transform('odom', 'base_scan', stamp) and time.monotonic() < deadline:
+            executor.spin_once(timeout_sec=0.01)
         body_tf = buffer.lookup_transform('odom', 'trunk', stamp)
         assert abs(body_tf.transform.translation.x - measured.x) < 1e-6
         lidar_tf = buffer.lookup_transform('odom', 'base_scan', stamp)

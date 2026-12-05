@@ -179,11 +179,13 @@ class T4(Node):
             self.get_logger().warning(msg.data)
 
 
-def main():
+def main(*, onsite=None):
+    if onsite is None:
+        onsite = os.environ.get('ROBOHACK_ONSITE') == '1'
     rclpy.init()
     node = None
     try:
-        node = T4(onsite=os.environ.get('ROBOHACK_ONSITE') == '1')
+        node = T4(onsite=onsite)
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass

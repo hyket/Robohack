@@ -29,6 +29,7 @@
 !T4/node.py
 !T5/
 !T5/aruco_node.py
+!T5/marker_detector.py
 !T5/cmd_vel_guard.py
 !T5/t5.launch.py
 !T5/nav2_params.yaml

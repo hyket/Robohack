@@ -14,7 +14,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
-from aruco_node import MAX_FRAME_AGE_NS, create_marker_detector
+from marker_detector import create_marker_detector, frame_is_fresh
 
 
 CAMERA_TOPICS = [
@@ -22,7 +22,6 @@ CAMERA_TOPICS = [
     '/camera_right/image_raw/compressed',
     '/camera_front/image_raw/compressed',
 ]
-FUTURE_TOLERANCE_NS = 20_000_000
 
 
 class CompressedAruco(Node):
@@ -71,13 +70,12 @@ class CompressedAruco(Node):
         response.message = self.publish_snapshot()
         return response
 
-    def is_fresh(self, stamp):
-        age = self.get_clock().now().nanoseconds - stamp
-        return -FUTURE_TOLERANCE_NS <= age <= MAX_FRAME_AGE_NS
-
     def frame(self, topic, message):
         stamp = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
-        if self.started_ns is None or stamp <= 0 or stamp < self.started_ns or not self.is_fresh(stamp):
+        if self.started_ns is None or stamp < self.started_ns:
+            return
+        clock = self.get_clock()
+        if not frame_is_fresh(stamp, clock.now().nanoseconds):
             return
         encoding = message.format.lower().split(';', 1)[-1].split()
         if not message.data or (encoding and encoding[0] not in ('jpeg', 'jpg', 'png')):
@@ -90,7 +88,7 @@ class CompressedAruco(Node):
         except cv2.error as error:
             self.get_logger().warning(f'ArUco rejected {topic}: {error}', throttle_duration_sec=5.0)
             return
-        if markers is None or not self.is_fresh(stamp):
+        if markers is None or not frame_is_fresh(stamp, clock.now().nanoseconds):
             return
         frame_ids = {int(marker) for marker in markers.flatten()}
         self.detections.publish(String(data=json.dumps({
