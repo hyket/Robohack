@@ -5,7 +5,11 @@ from itertools import groupby
 import json
 from pathlib import Path
 
-from .core import CMD_VEL, IMU, JOINT_STATES, JOINT_TARGETS, PERIOD_NS, Gait, load_policy, target_message
+from .core import PERIOD_NS, Gait, load_policy
+from .inputs import (
+    CMD_VEL, IMU, JOINT_NAMES, JOINT_STATES, JOINT_TARGETS, NS_PER_SECOND,
+    read_joints, read_orientation, read_velocity, stamp_ns,
+)
 
 
 def event_time(event):
@@ -18,7 +22,64 @@ def event_time(event):
 
 
 def target_event(now_ns, angles):
-    return {'time_ns': now_ns, 'topic': JOINT_TARGETS, 'message': target_message(now_ns, angles)}
+    sec, nanosec = divmod(now_ns, NS_PER_SECOND)
+    return {
+        'time_ns': now_ns,
+        'topic': JOINT_TARGETS,
+        'message': {
+            'header': {'stamp': {'sec': sec, 'nanosec': nanosec}, 'frame_id': ''},
+            'joint_names': list(JOINT_NAMES),
+            'points': [{
+                'positions': angles, 'velocities': [], 'accelerations': [], 'effort': [],
+                'time_from_start': {'sec': 0, 'nanosec': 0},
+            }],
+        },
+    }
+
+
+def xyz(fields):
+    return fields['x'], fields['y'], fields['z']
+
+
+def read_telemetry(topic, message):
+    header = message['header']
+    stamp = stamp_ns(header['stamp']['sec'], header['stamp']['nanosec'])
+    if topic == JOINT_STATES:
+        return stamp, read_joints(message['name'], message['position'], message['velocity'],
+                                  header.get('frame_id', ''), message.get('effort', ()))
+
+    q = message['orientation']
+    extra = {}
+    for field in ('angular_velocity', 'linear_acceleration'):
+        if field in message:
+            extra[field] = xyz(message[field])
+        covariance = field + '_covariance'
+        if covariance in message:
+            extra[covariance] = tuple(message[covariance])
+    return stamp, read_orientation(header['frame_id'], (q['w'], *xyz(q)),
+                                   message['orientation_covariance'], **extra)
+
+
+def receive_event(gait, event, ros_ns, steady_ns):
+    topic, message = event.get('topic'), event.get('message')
+    if not isinstance(topic, str) or not isinstance(message, dict):
+        raise ValueError('expected a topic string and message object')
+    if topic not in (CMD_VEL, JOINT_STATES, IMU):
+        return
+    try:
+        if topic == CMD_VEL:
+            velocity = read_velocity(xyz(message['linear']), xyz(message['angular']))
+        else:
+            stamp, telemetry = read_telemetry(topic, message)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        gait.ready(ros_ns, steady_ns)
+        return
+    if topic == CMD_VEL:
+        gait.receive_velocity(velocity, ros_ns, steady_ns)
+    elif topic == JOINT_STATES:
+        gait.receive_joints(stamp, telemetry, ros_ns, steady_ns)
+    else:
+        gait.receive_imu(stamp, telemetry, ros_ns, steady_ns)
 
 
 def replay(events, policy):
@@ -42,12 +103,7 @@ def replay(events, policy):
             next_tick += period
 
         for event in pending:
-            topic = event.get('topic')
-            message = event.get('message')
-            if not isinstance(topic, str) or not isinstance(message, dict):
-                raise ValueError('expected a topic string and message object')
-            if topic in (JOINT_STATES, IMU, CMD_VEL):
-                gait.receive(topic, message, now_ns, now_ns)
+            receive_event(gait, event, now_ns, now_ns)
 
         if next_tick == now_ns:
             angles = gait.tick(now_ns, now_ns)

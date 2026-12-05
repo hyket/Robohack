@@ -1,18 +1,33 @@
 from importlib.util import find_spec
+import os
 import socket
 from struct import unpack_from
 from time import monotonic
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
+from go1_driver.mock_sdk import MockSdk
 from go1_driver.telemetry import JOINT_NAMES
 
 
 @unittest.skipUnless(find_spec("rclpy"), "requires ROS 2 Humble")
 class TestRosBenchControl(unittest.TestCase):
+    def start_ros(self, *parameters):
+        import rclpy
+
+        if os.environ.get("ROS_LOCALHOST_ONLY") != "1":
+            self.skipTest("run the bench ROS tests with ROS_LOCALHOST_ONLY=1")
+        args = ["--ros-args"]
+        for parameter in parameters:
+            args.extend(["-p", f"go1_driver:{parameter}"])
+        prefix = f"/go1_driver_test_{os.getpid()}"
+        for topic in ("/cmd_vel", "/go1/joint_targets", "/joint_states", "/imu/data"):
+            args.extend(["-r", f"{topic}:={prefix}{topic}"])
+        rclpy.init(args=args)
+        self.addCleanup(rclpy.try_shutdown)
+
     @unittest.skipUnless(find_spec("ucl"), "requires FreeDog Safety Beta 3")
     def test_highlevel_sends_freedog_packets_and_final_zero_on_loopback(self):
-        import rclpy
         from geometry_msgs.msg import Twist
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
@@ -25,14 +40,10 @@ class TestRosBenchControl(unittest.TestCase):
         receiver.bind(("127.0.0.1", 0))
         receiver.setblocking(False)
         port = receiver.getsockname()[1]
-        rclpy.init(args=[
-            "--ros-args", "-p", "mode:=highlevel", "-p", "bench_transport:=freedog_loopback",
-            "-p", f"bench_port:={port}",
-        ])
-        self.addCleanup(rclpy.try_shutdown)
+        self.start_ros("mode:=highlevel", "bench_transport:=freedog_loopback", f"bench_port:={port}")
         driver = Go1Driver()
         self.addCleanup(driver.destroy_node)
-        probe = Node("go1_highlevel_probe", use_global_arguments=False)
+        probe = Node("go1_highlevel_probe")
         self.addCleanup(probe.destroy_node)
         publisher = probe.create_publisher(Twist, "/cmd_vel", 1)
         executor = SingleThreadedExecutor()
@@ -89,7 +100,6 @@ class TestRosBenchControl(unittest.TestCase):
         self.assertEqual(commands_for(0.09), [])
 
     def test_lowlevel_applies_ros_targets_and_checks_both_stop_paths(self):
-        import rclpy
         from geometry_msgs.msg import Twist
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
@@ -98,11 +108,10 @@ class TestRosBenchControl(unittest.TestCase):
 
         from go1_driver.node import Go1Driver
 
-        rclpy.init(args=["--ros-args", "-p", "mode:=lowlevel", "-p", "kp:=3.0", "-p", "kd:=0.25"])
-        self.addCleanup(rclpy.try_shutdown)
+        self.start_ros("mode:=lowlevel", "kp:=3.0", "kd:=0.25")
         driver = Go1Driver()
         self.addCleanup(driver.destroy_node)
-        probe = Node("go1_control_probe", use_global_arguments=False)
+        probe = Node("go1_control_probe")
         self.addCleanup(probe.destroy_node)
         velocity_pub = probe.create_publisher(Twist, "/cmd_vel", 1)
         targets_pub = probe.create_publisher(
@@ -176,13 +185,41 @@ class TestRosBenchControl(unittest.TestCase):
         self.assertEqual(driver._mock.stop_count, 2)
 
     def test_motion_mode_rejects_live_source_before_opening_a_socket(self):
-        import rclpy
-
         from go1_driver.node import Go1Driver
 
-        rclpy.init(args=["--ros-args", "-p", "mode:=highlevel", "-p", "telemetry_source:=freedog_udp"])
-        self.addCleanup(rclpy.try_shutdown)
+        self.start_ros("mode:=highlevel", "telemetry_source:=freedog_udp")
         with patch("go1_driver.node.FreeDogUdp") as freedog:
             with self.assertRaisesRegex(ValueError, "available only with telemetry_source=mock"):
                 Go1Driver()
         freedog.assert_not_called()
+
+    def test_active_bench_stops_once_before_teardown_or_reader_error(self):
+        from geometry_msgs.msg import Twist
+
+        from go1_driver.node import Go1Driver
+
+        self.start_ros("mode:=highlevel", "bench_transport:=freedog_loopback", "bench_port:=12345")
+        moving = Twist()
+        moving.linear.x = 0.25
+
+        for reason in ("shutdown", "telemetry_error"):
+            with self.subTest(reason=reason):
+                sdk = Mock(spec_set=["send_velocity", "stop", "close"])
+                read_frame = Mock(side_effect=[MockSdk().read_frame(), OSError("read failed")])
+                with patch("go1_driver.node.FreeDogHighlevelLoopback", return_value=sdk):
+                    driver = Go1Driver(read_frame)
+                try:
+                    driver._on_velocity(Twist())
+                    driver._on_velocity(moving)
+                    driver._tick()
+                    sdk.send_velocity.assert_called_once_with(0.25, 0.0, 0.0)
+                    if reason == "telemetry_error":
+                        with self.assertRaisesRegex(OSError, "read failed"):
+                            driver._tick()
+                        sdk.stop.assert_called_once_with(reason)
+                        sdk.close.assert_not_called()
+                finally:
+                    driver.destroy_node()
+                self.assertEqual(sdk.mock_calls, [
+                    call.send_velocity(0.25, 0.0, 0.0), call.stop(reason), call.close(),
+                ])

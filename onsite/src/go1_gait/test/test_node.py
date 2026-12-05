@@ -81,11 +81,12 @@ class GaitNodeTest(unittest.TestCase):
         else:
             self.fail('Timed out waiting for the gait node to match all four ROS topics')
 
-    def drive(self, duration, *, imu=True, cmd=(0.25, -0.3), imu_stamp_offset_ns=0):
+    def drive(self, duration, *, imu=True, cmd=(0.25, -0.3), imu_stamp_offset_ns=0, imu_gyro_x=0.0):
         joints = JointState(name=list(JOINT_NAMES), position=POSITIONS, velocity=[0.0] * 12)
         orientation = Imu()
         orientation.header.frame_id = 'imu_link'
         orientation.orientation.w = 1.0
+        orientation.angular_velocity.x = imu_gyro_x
         command = Twist()
         if cmd is not None:
             command.linear.x, command.angular.z = cmd
@@ -143,6 +144,8 @@ class GaitNodeTest(unittest.TestCase):
                 self.assertEqual(profiles[0].durability, DurabilityPolicy.VOLATILE)
 
         self.drive(0.2, imu_stamp_offset_ns=-1)
+        self.assertEqual(self.targets, [])
+        self.drive(0.2, imu_gyro_x=math.nan)
         self.assertEqual(self.targets, [])
 
         started = self.peer.get_clock().now().nanoseconds

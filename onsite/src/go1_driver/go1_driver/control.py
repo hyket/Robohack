@@ -1,3 +1,4 @@
+from enum import Enum, auto
 from logging import getLogger
 from math import isfinite
 
@@ -7,6 +8,14 @@ from .telemetry import JOINT_NAMES
 _STATE_TIMEOUT_NS = 100_000_000
 _VELOCITY_TIMEOUT_NS = 250_000_000
 _LOGGER = getLogger(__name__)
+
+
+class _MotionState(Enum):
+    WAITING_FOR_ZERO = auto()
+    READY = auto()
+    WAITING_FOR_INPUTS = auto()
+    MOVING = auto()
+    LATCHED = auto()
 
 
 def _fresh(received_at, now_ns, timeout_ns):
@@ -30,9 +39,7 @@ class BenchControl:
         self._sdk = sdk
         self._kp = kp
         self._kd = kd
-        self._armed = False
-        self._moving = False
-        self._latched = False
+        self._state = _MotionState.WAITING_FOR_ZERO
         self._velocity = None
         self._velocity_at = None
         self._started_ros = None
@@ -53,22 +60,20 @@ class BenchControl:
             return
 
         if (x, y, yaw) == (0.0, 0.0, 0.0):
-            if self._moving:
-                self._request_stop("zero_velocity")
-                if self._latched:
+            if self._state is _MotionState.MOVING:
+                self._request_stop("zero_velocity", _MotionState.READY)
+                if self._state is _MotionState.LATCHED:
                     return
-            self._armed = True
-            self._started_ros = None
-            self._velocity = None
-            self._target = None
+            else:
+                self._reset_motion(_MotionState.READY)
         else:
-            if not self._armed or not _fresh(self._velocity_at, now_ns, _VELOCITY_TIMEOUT_NS):
-                self._armed = False
-                self._started_ros = None
-                self._velocity = None
-                self._target = None
+            if self._state is _MotionState.WAITING_FOR_ZERO:
                 return
-            if self._velocity is None:
+            if not _fresh(self._velocity_at, now_ns, _VELOCITY_TIMEOUT_NS):
+                self._reset_motion(_MotionState.WAITING_FOR_ZERO)
+                return
+            if self._state is _MotionState.READY:
+                self._state = _MotionState.WAITING_FOR_INPUTS
                 self._started_ros = ros_ns
             self._velocity = (x, y, yaw)
         self._velocity_at = now_ns
@@ -100,9 +105,12 @@ class BenchControl:
         self._telemetry_at = now_ns
 
     def step(self, *, now_ns, ros_ns):
-        if not self._check_watchdog(now_ns, ros_ns) or self._velocity is None:
+        if self._state not in (_MotionState.WAITING_FOR_INPUTS, _MotionState.MOVING):
             return
-        if self._missing_input(now_ns, ros_ns) is not None:
+        reason = self._missing_input(now_ns, ros_ns)
+        if reason is not None:
+            if self._state is _MotionState.MOVING:
+                self.stop(reason)
             return
         try:
             if self._mode == "highlevel":
@@ -110,9 +118,23 @@ class BenchControl:
             else:
                 self._sdk.send_joint_targets(self._target, kp=self._kp, kd=self._kd)
         except (OverflowError, OSError, ValueError):
-            self._trip("sdk_error")
+            self._request_stop("sdk_error", _MotionState.LATCHED)
             return
-        self._moving = True
+        self._state = _MotionState.MOVING
+
+    def stop(self, reason):
+        """Latch control and stop the bench SDK if it has an active command."""
+        if self._state is _MotionState.MOVING:
+            self._request_stop(reason, _MotionState.LATCHED)
+        else:
+            self._reset_motion(_MotionState.LATCHED)
+
+    def _reset_motion(self, state):
+        self._state = state
+        self._started_ros = None
+        self._velocity = None
+        self._target = None
+        self._target_at = None
 
     def _missing_input(self, now_ns, ros_ns):
         if not _fresh(self._velocity_at, now_ns, _VELOCITY_TIMEOUT_NS):
@@ -131,20 +153,16 @@ class BenchControl:
         return None
 
     def _check_watchdog(self, now_ns, ros_ns):
-        if self._moving:
+        if self._state is _MotionState.MOVING:
             reason = self._missing_input(now_ns, ros_ns)
             if reason is not None:
-                self._trip(reason)
-        return not self._latched
+                self.stop(reason)
+        return self._state is not _MotionState.LATCHED
 
-    def _trip(self, reason):
-        self._latched = True
-        self._request_stop(reason)
-
-    def _request_stop(self, reason):
-        self._moving = False
+    def _request_stop(self, reason, state):
+        self._reset_motion(state)
         try:
             self._sdk.stop(reason)
         except (OverflowError, OSError, ValueError):
-            self._latched = True
+            self._state = _MotionState.LATCHED
             _LOGGER.exception("Bench stop failed (%s). Motion is latched.", reason)

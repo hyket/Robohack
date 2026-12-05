@@ -1,8 +1,9 @@
 from dataclasses import replace
 from importlib.util import find_spec
+import os
 from time import monotonic
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from go1_driver.mock_sdk import MockSdk
 
@@ -29,11 +30,17 @@ class TestRosTelemetry(unittest.TestCase):
                 return frame
             return replace(frame, orientation_wxyz=None, gyro_rad_s=None, accel_m_s2=None)
 
-        sdk = Mock(spec_set=["read_frame", "send_command"])
+        sdk = Mock(spec_set=MockSdk)
         sdk.read_frame.side_effect = read_frame
-        rclpy.init(args=[])
+        prefix = f"/go1_driver_test_{os.getpid()}"
+        topics = ("/joint_states", "/imu/data", "/cmd_vel", "/go1/joint_targets")
+        args = ["--ros-args"]
+        for topic in topics:
+            args.extend(["-r", f"{topic}:={prefix}{topic}"])
+        rclpy.init(args=args)
         self.addCleanup(rclpy.try_shutdown)
-        driver = Go1Driver(sdk.read_frame)
+        with patch("go1_driver.node.MockSdk", return_value=sdk):
+            driver = Go1Driver()
         self.addCleanup(driver.destroy_node)
         probe = Node("go1_telemetry_probe")
         self.addCleanup(probe.destroy_node)
@@ -68,7 +75,13 @@ class TestRosTelemetry(unittest.TestCase):
 
         self.assertEqual(driver.get_parameter("mode").value, "read_only")
         self.assertEqual(next(iter(driver.timers)).timer_period_ns, 20_000_000)
-        sdk.send_command.assert_not_called()
+        subscribed_topics = {subscription.topic_name for subscription in driver.subscriptions}
+        self.assertNotIn(f"{prefix}/cmd_vel", subscribed_topics)
+        self.assertNotIn(f"{prefix}/go1/joint_targets", subscribed_topics)
+        sdk.read_frame.assert_called()
+        sdk.send_velocity.assert_not_called()
+        sdk.send_joint_targets.assert_not_called()
+        sdk.stop.assert_not_called()
         self.assertGreaterEqual(len(matched), 3)
         for messages in (joints_by_stamp, imu_by_stamp):
             self.assertEqual(list(messages), sorted(messages))

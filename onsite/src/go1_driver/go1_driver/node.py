@@ -7,19 +7,20 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.logging import get_logger
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from rclpy.time import Time
 from sensor_msgs.msg import Imu, JointState
 
 from .control import BenchControl
 from .freedog_highlevel_loopback import FreeDogHighlevelLoopback
 from .freedog_udp import FreeDogUdp
 from .mock_sdk import MockSdk
-from .telemetry import JOINT_NAMES, TelemetryReader
+from .ros_messages import telemetry_messages
+from .telemetry import TelemetryReader
 
 
 class Go1Driver(Node):
     def __init__(self, read_frame=None):
         super().__init__("go1_driver")
+        self._control = None
         self._freedog = None
         self._loopback = None
         try:
@@ -43,7 +44,6 @@ class Go1Driver(Node):
             telemetry_qos = self._qos(ReliabilityPolicy.BEST_EFFORT)
             self._joint_pub = self.create_publisher(JointState, "/joint_states", telemetry_qos)
             self._imu_pub = self.create_publisher(Imu, "/imu/data", telemetry_qos)
-            self._control = None
             if mode != "read_only":
                 self._configure_control(mode, telemetry_qos)
             self.create_timer(0.02, self._tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
@@ -117,6 +117,8 @@ class Go1Driver(Node):
         )
 
     def destroy_node(self):
+        if self._control is not None:
+            self._control.stop("shutdown")
         if self._loopback is not None:
             self._loopback.close()
         if self._freedog is not None:
@@ -124,45 +126,20 @@ class Go1Driver(Node):
         return super().destroy_node()
 
     def _tick(self):
-        sample = self._reader.read()
+        try:
+            sample = self._reader.read()
+        except Exception:
+            if self._control is not None:
+                self._control.stop("telemetry_error")
+            raise
         if self._control is not None:
             now = self._control_time()
             self._control.update_telemetry(sample, **now)
             self._control.step(**now)
         if sample is not None:
-            self._publish_frame(sample)
-
-    def _publish_frame(self, sample):
-        frame = sample.frame
-        stamp = Time(nanoseconds=sample.stamp_ns).to_msg()
-        joints = JointState()
-        joints.header.stamp = stamp
-        joints.name = list(JOINT_NAMES)
-        joints.position = list(frame.position_rad)
-        joints.velocity = list(frame.velocity_rad_s)
-
-        imu = Imu()
-        imu.header.stamp = stamp
-        imu.header.frame_id = "imu_link"
-        if sample.orientation_xyzw is None:
-            imu.orientation_covariance[0] = -1.0
-        else:
-            imu.orientation.x, imu.orientation.y, imu.orientation.z, imu.orientation.w = (
-                sample.orientation_xyzw
-            )
-        if frame.gyro_rad_s is None:
-            imu.angular_velocity_covariance[0] = -1.0
-        else:
-            imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = frame.gyro_rad_s
-        if frame.accel_m_s2 is None:
-            imu.linear_acceleration_covariance[0] = -1.0
-        else:
-            imu.linear_acceleration.x, imu.linear_acceleration.y, imu.linear_acceleration.z = (
-                frame.accel_m_s2
-            )
-
-        self._joint_pub.publish(joints)
-        self._imu_pub.publish(imu)
+            joints, imu = telemetry_messages(sample)
+            self._joint_pub.publish(joints)
+            self._imu_pub.publish(imu)
 
 
 def main(args=None):

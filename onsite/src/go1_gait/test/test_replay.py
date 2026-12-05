@@ -2,7 +2,7 @@ import math
 import unittest
 
 from go1_gait.core import Gait
-from go1_gait.replay import replay
+from go1_gait.replay import receive_event, replay
 
 
 MS = 1_000_000
@@ -210,7 +210,7 @@ class GaitTimingTest(unittest.TestCase):
         self.gait = Gait(StatefulPolicy())
 
     def receive(self, event, ros_ms, steady_ms):
-        self.gait.receive(event['topic'], event['message'], START + ros_ms * MS, steady_ms * MS)
+        receive_event(self.gait, event, START + ros_ms * MS, steady_ms * MS)
 
     def test_monotonic_clock_expires_stale_half_pair_and_complete_observation(self):
         self.receive(twist(0), 0, 0)
@@ -243,6 +243,15 @@ class GaitTimingTest(unittest.TestCase):
         self.assertIsNone(self.gait.tick(START - 10 * MS, 20 * MS))
         self.receive(twist(30), 0, 30)
         self.assertEqual(self.gait.tick(START, 30 * MS), first)
+
+    def test_invalid_packet_cannot_hide_a_backward_clock_jump(self):
+        self.receive(twist(0), 0, 0)
+        self.receive(joints(0, 0), 0, 0)
+        self.receive(imu(0, 0), 0, 0)
+        self.assertIsNotNone(self.gait.tick(START, 0))
+
+        self.receive(imu(-10, -10, covariance_start=-1), -10, 10)
+        self.assertIsNone(self.gait.tick(START + 20 * MS, 20 * MS))
 
 
 if __name__ == "__main__":

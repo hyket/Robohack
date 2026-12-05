@@ -119,6 +119,20 @@ class TestBenchControl(unittest.TestCase):
 
         self._assert_failed_stop_latches(expire_telemetry, "telemetry_timeout")
 
+    def test_shutdown_before_first_command_does_not_write_to_sdk(self):
+        self._velocity(_ZERO)
+        self._velocity()
+        self.control.stop("shutdown")
+
+        self._velocity(_ZERO)
+        self._velocity()
+        self._advance(1)
+        self._telemetry()
+        self._targets()
+        self._step()
+        self.assertEqual(self.sdk.command_count, 0)
+        self.assertEqual(self.sdk.stop_count, 0)
+
     def test_lowlevel_requires_target_computed_after_each_motion_transition(self):
         self._start_lowlevel()
         old_stamp = self.ros_ns

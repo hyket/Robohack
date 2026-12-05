@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """Publish B.R.U.T. joint targets from live Go1 telemetry."""
 
-from functools import partial
-
 from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from rosidl_runtime_py import message_to_ordereddict, set_message_fields
+from rclpy.time import Time
 from sensor_msgs.msg import Imu, JointState
-from trajectory_msgs.msg import JointTrajectory
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from go1_gait.core import (
-    CMD_VEL, IMU, JOINT_STATES, JOINT_TARGETS, NS_PER_SECOND, PERIOD_NS,
-    Gait, load_policy, target_message,
+from go1_gait.core import PERIOD_NS, Gait, load_policy
+from go1_gait.inputs import (
+    CMD_VEL, IMU, JOINT_NAMES, JOINT_STATES, JOINT_TARGETS, NS_PER_SECOND,
+    read_joints, read_orientation, read_velocity, stamp_ns,
 )
 
 
@@ -38,17 +37,50 @@ class GaitNode(Node):
         reliable = latest(ReliabilityPolicy.RELIABLE)
 
         self.targets = self.create_publisher(JointTrajectory, JOINT_TARGETS, best_effort)
-        self.create_subscription(JointState, JOINT_STATES, partial(self.receive, JOINT_STATES), best_effort)
-        self.create_subscription(Imu, IMU, partial(self.receive, IMU), best_effort)
-        self.create_subscription(Twist, CMD_VEL, partial(self.receive, CMD_VEL), reliable)
+        self.create_subscription(JointState, JOINT_STATES, self.on_joints, best_effort)
+        self.create_subscription(Imu, IMU, self.on_imu, best_effort)
+        self.create_subscription(Twist, CMD_VEL, self.on_velocity, reliable)
         self.create_timer(PERIOD_NS / NS_PER_SECOND, self.compute_target, clock=self.steady_clock)
 
     def now(self):
         return self.system_clock.now().nanoseconds, self.steady_clock.now().nanoseconds
 
-    def receive(self, topic, message):
-        ros_ns, steady_ns = self.now()
-        self.gait.receive(topic, message_to_ordereddict(message), ros_ns, steady_ns)
+    def on_joints(self, message):
+        now = self.now()
+        try:
+            stamp = stamp_ns(message.header.stamp.sec, message.header.stamp.nanosec)
+            joints = read_joints(message.name, message.position, message.velocity,
+                                 message.header.frame_id, message.effort)
+        except ValueError:
+            self.gait.ready(*now)
+            return
+        self.gait.receive_joints(stamp, joints, *now)
+
+    def on_imu(self, message):
+        now = self.now()
+        q, gyro, accel = message.orientation, message.angular_velocity, message.linear_acceleration
+        try:
+            stamp = stamp_ns(message.header.stamp.sec, message.header.stamp.nanosec)
+            orientation = read_orientation(
+                message.header.frame_id, (q.w, q.x, q.y, q.z), message.orientation_covariance,
+                angular_velocity=(gyro.x, gyro.y, gyro.z), linear_acceleration=(accel.x, accel.y, accel.z),
+                angular_velocity_covariance=message.angular_velocity_covariance,
+                linear_acceleration_covariance=message.linear_acceleration_covariance,
+            )
+        except ValueError:
+            self.gait.ready(*now)
+            return
+        self.gait.receive_imu(stamp, orientation, *now)
+
+    def on_velocity(self, message):
+        now = self.now()
+        linear, angular = message.linear, message.angular
+        try:
+            velocity = read_velocity((linear.x, linear.y, linear.z), (angular.x, angular.y, angular.z))
+        except ValueError:
+            self.gait.ready(*now)
+            return
+        self.gait.receive_velocity(velocity, *now)
 
     def compute_target(self):
         try:
@@ -61,8 +93,9 @@ class GaitNode(Node):
 
         ros_ns, steady_ns = self.now()
         if self.gait.ready(ros_ns, steady_ns):
-            message = JointTrajectory()
-            set_message_fields(message, target_message(ros_ns, positions))
+            message = JointTrajectory(joint_names=list(JOINT_NAMES))
+            message.header.stamp = Time(nanoseconds=ros_ns).to_msg()
+            message.points = [JointTrajectoryPoint(positions=positions)]
             self.targets.publish(message)
 
 
