@@ -100,7 +100,9 @@ ros2 run go1_aruco aruco_node
 | Передняя D435 на головном Jetson | `/camera/front/color/image_raw/compressed` | `sensor_msgs/msg/CompressedImage` |
 | Детектор на головном Jetson | `/aruco/detections`, `/aruco/unique_ids` | `std_msgs/msg/String` |
 
-На ноутбуке в RViz2 добавьте три отображения **Image** с транспортом **compressed**. В поле **Topic** укажите базовое имя из таблицы без суффикса `/compressed`. Для боковых потоков выберите **Best Effort**. Для пробной записи камер выполните:
+На ноутбуке установите плагин `compressed_image_transport` и добавьте в RViz2 Humble три отображения **Image**. В поле **Topic** укажите полные имена из таблицы с суффиксом `/compressed`. По этому суффиксу RViz2 выбирает транспорт. Для боковых потоков выберите **Best Effort**. [Выбор транспорта в RViz2 Humble](https://github.com/ros2/rviz/blob/humble/rviz_default_plugins/src/rviz_default_plugins/displays/image/get_transport_from_topic.cpp)
+
+Для пробной записи камер выполните:
 
 ```bash
 ros2 bag record -o go1_video_check \

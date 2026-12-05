@@ -3,7 +3,12 @@
 Детектор запускается на головном Jetson. Для сборки нужны ROS 2 Humble и OpenCV с ArUco. Для системного OpenCV установите `libopencv-dev` и `libopencv-contrib-dev` в головном образе. Для несистемного OpenCV с ArUco укажите `-DOpenCV_DIR=...` через `colcon build --cmake-args`.
 
 ```bash
-source /opt/ros/humble/setup.bash
+ros_setup=/opt/ros/humble/install/setup.bash
+if [ ! -r "$ros_setup" ]; then ros_setup=/opt/ros/humble/setup.bash; fi
+source "$ros_setup"
+if [ -r /opt/cyclonedds_ws/install/setup.bash ]; then
+  source /opt/cyclonedds_ws/install/setup.bash
+fi
 colcon build --packages-select go1_aruco
 source install/setup.bash
 ros2 run go1_aruco aruco_node

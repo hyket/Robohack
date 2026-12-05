@@ -1,5 +1,9 @@
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -14,6 +18,46 @@ using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using Image = sensor_msgs::msg::CompressedImage;
 constexpr int capture_fps = 30;
+constexpr auto sdk_timeout = 10s;
+
+class CaptureWatchdog {
+public:
+    CaptureWatchdog() : worker_([this] { wait_for_capture(); }) {}
+
+    ~CaptureWatchdog() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            finished_ = true;
+        }
+        finished_condition_.notify_one();
+        worker_.join();
+    }
+
+    void refresh() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        deadline_ = Clock::now() + sdk_timeout;
+    }
+
+private:
+    void wait_for_capture() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!finished_) {
+            const auto deadline = deadline_;
+            finished_condition_.wait_until(lock, deadline);
+            if (!finished_ && Clock::now() >= deadline_) {
+                // The SDK can block inside getRawFrame() or stopCapture(). Exit without calling it again.
+                std::fputs("side_camera: capture stalled for 10 seconds, exiting\n", stderr);
+                std::_Exit(EXIT_FAILURE);
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable finished_condition_;
+    bool finished_ = false;
+    Clock::time_point deadline_ = Clock::now() + sdk_timeout;
+    std::thread worker_;
+};
 
 class SideCamera : public rclcpp::Node {
 public:
@@ -45,6 +89,7 @@ public:
     }
 
     void capture() {
+        CaptureWatchdog watchdog;
         UnitreeCamera camera(device_);
         if (!camera.isOpened()) {
             throw std::runtime_error("Cannot open /dev/video" + std::to_string(device_));
@@ -54,10 +99,11 @@ public:
         if (!camera.startCapture()) {
             throw std::runtime_error("Unitree Camera SDK failed to start capture");
         }
+        watchdog.refresh();
         RCLCPP_INFO(get_logger(), "Capturing /dev/video%d (SDK position %d) on %s",
                     device_, camera.getPosNumber(), publisher_->get_topic_name());
         try {
-            publish_frames(camera);
+            publish_frames(camera, watchdog);
         } catch (...) {
             camera.stopCapture();
             throw;
@@ -68,7 +114,7 @@ public:
     bool is_snapshot() const { return snapshot_; }
 
 private:
-    void publish_frames(UnitreeCamera& camera) {
+    void publish_frames(UnitreeCamera& camera, CaptureWatchdog& watchdog) {
         cv::Mat frame;
         std::chrono::microseconds previous_stamp{};
         auto last_fresh_frame = Clock::now();
@@ -92,6 +138,7 @@ private:
 
             previous_stamp = sdk_stamp;
             last_fresh_frame = received_at;
+            watchdog.refresh();
             if (received_at < next_publish) {
                 continue;
             }

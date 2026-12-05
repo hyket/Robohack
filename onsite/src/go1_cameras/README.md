@@ -4,7 +4,7 @@
 
 ## Сборка и запуск образа
 
-Из корня репозитория соберите образ ARM64. При наличии доступа к локальному Harbor можно передать полный адрес той же базы через `--build-arg CAMERA_BASE=...`. После проверки на обеих платах используйте один и тот же тег образа команды.
+Соберите образ из корня репозитория на ARM64 или на сборщике с поддержкой `linux/arm64`. На обеих платах сверяйте версию Jetson Linux командой `head -n 1 /etc/nv_tegra_release` и уточняйте совместимость камерной базы с этой версией. При наличии доступа к локальному Harbor можно передать полный адрес той же базы через `--build-arg CAMERA_BASE=...`. После проверки обеих плат зафиксируйте один digest образа команды. [Образы и оборудование площадки](../../../Docs/GO1-SETUP.md#какие-docker-образы-брать)
 
 ```bash
 docker buildx build --platform linux/arm64 --load \
@@ -18,16 +18,21 @@ SIDE=left
 DEVICE=0
 VIDEO="/dev/video${DEVICE}"
 docker run --rm --runtime nvidia --network host --ipc host \
-  --device "$VIDEO" --group-add "$(stat -c %g "$VIDEO")" \
+  --device "$VIDEO" \
   -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e ROS_DOMAIN_ID \
   -e GO1_CAMERA_SIDE="$SIDE" -e GO1_CAMERA_DEVICE="$DEVICE" \
   robohack/go1-cameras:onsite
 ```
 
+Штатный entrypoint камерной базы добавляет пользователя `ros` в группу переданного видеоустройства. Если на площадке выдали конфигурацию DDS, подключите её каталог в `/home/ros/ros2_custom_config_setup`. Скрипт запуска загрузит `setup.sh` из него.
+
 Сборка из исходников внутри камерной базы выполняется из каталога `onsite`.
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/humble/install/setup.bash
+if [ -r /opt/cyclonedds_ws/install/setup.bash ]; then
+  source /opt/cyclonedds_ws/install/setup.bash
+fi
 colcon build --packages-select go1_cameras
 source install/setup.bash
 ros2 run go1_cameras side_camera --ros-args -p side:=left -p device:=0
@@ -35,7 +40,7 @@ ros2 run go1_cameras side_camera --ros-args -p side:=left -p device:=0
 
 Параметры запуска `publish_fps` и `jpeg_quality` задают целевую частоту публикации и качество JPEG, по умолчанию 10 Гц и 85. У каждой стороны свой `frame_id`, по умолчанию `left_side_camera` или `right_side_camera`. В потоковом режиме используется Best Effort / Volatile с очередью на один кадр.
 
-Драйвер проверяет время последнего свежего кадра после каждого возврата из SDK. Если вызовы возвращаются, но свежих кадров нет пять секунд, узел завершится с ошибкой. При зависании внутри SDK эта проверка ждёт возврата из вызова.
+Если SDK возвращается без свежего кадра пять секунд, драйвер пробует штатно остановить захват. При зависании запуска, чтения или остановки SDK отдельный поток завершает процесс камеры с ошибкой через десять секунд без прогресса. В режиме одиночного снимка этот контроль заканчивается после освобождения камеры.
 
 ## Проверка на стенде
 
