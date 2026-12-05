@@ -1,8 +1,31 @@
 # Стендовая телеметрия Go1
 
-[Команды сборки и запуска](../../../README.md#головной-jetson--драйвер-go1) рассчитаны на Linux с ROS 2 Humble и colcon. При запуске параметр `mode` по умолчанию равен `read_only`. Источник данных — имитатор FreeDog с 12 различимыми значениями суставов. Для аппаратного адаптера нужна ревизия SDK с подтверждённым интерфейсом пассивного чтения. На площадке отдельно сверяются порядок, знаки, оси и единицы измерений.
+[Команды сборки и запуска](../../../README.md#головной-jetson--драйвер-go1) рассчитаны на Linux с ROS 2 Humble и colcon. По умолчанию `mode=read_only` и `telemetry_source=mock`. Имитатор выдаёт 12 различимых значений суставов. Для уже доступного потока UDP можно выбрать декодер FreeDog.
 
 [Как устроен драйвер и как он обрабатывает кадры](HOW-IT-WORKS.md)
+
+## Пассивный приём FreeDog на dog_hat
+
+Сверьте с организаторами ревизию SDK и источник, который подаёт `LowState` на головной Jetson. `GO1_RX_IP` и `GO1_RX_PORT` задают локальный адрес и порт приёма, а `GO1_TX_IP` задаёт адрес отправителя. Перед публикацией в VLAN проверьте часы хоста и используйте выделенный команде `ROS_DOMAIN_ID`. [Подключение и проверка времени](../../../Docs/GO1-SETUP.md#проверка-времени-и-телеметрии)
+
+Адаптер использует Free-Dog Unitree Safety `v0.1.0-beta.3` (`e7cc5b99d1da85399a36a6f103a8ff40b10e9afa`). Для пассивного декодера достаточно Python-части SDK. Установите её в Python-среду узла с Python 3.10 или новее. [Релиз Beta 3](https://github.com/Urika000/free-dog-unitree-safety/releases/tag/v0.1.0-beta.3)
+
+```bash
+python3 -m pip install 'free-dog-unitree-safety @ git+https://github.com/Urika000/free-dog-unitree-safety.git@e7cc5b99d1da85399a36a6f103a8ff40b10e9afa'
+```
+
+Для запуска на площадке используйте подтверждённую ревизию и переменные с выданными параметрами. После сборки и загрузки окружения ROS 2 выполните на `dog_hat`.
+
+```bash
+export ROS_LOCALHOST_ONLY=0
+ros2 run go1_driver go1_driver --ros-args \
+  -p telemetry_source:=freedog_udp \
+  -p "freedog_bind_ip:=${GO1_RX_IP}" \
+  -p "freedog_port:=${GO1_RX_PORT}" \
+  -p "freedog_peer_ip:=${GO1_TX_IP}"
+```
+
+Узел ожидает уже доступный поток и выполняет только приём UDP. Декодер SDK проверяет размер, заголовок, CRC и числовые поля. Он принимает кадр на 807 байт и вариант на 820 байт с подтверждённым хвостом MCU. На первом слоте нужно подтвердить, откуда поступает пассивный поток на назначенном Go1, и сверить порядок суставов, знаки и оси IMU. [Отчёт релиза](https://github.com/Urika000/free-dog-unitree-safety/blob/v0.1.0-beta.3/docs/release-report-ru.md)
 
 ## Проверка с ROS 2 Humble
 
@@ -45,6 +68,76 @@ OK
 /joint_states: 150 messages, 50.03 Hz
 /imu/data: 149 messages, 49.97 Hz
 Matched pairs: 149
+```
+
+С Free-Dog Unitree Safety Beta 3 прошли все восемь тестов, включая проверку обоих размеров `LowState`, отказ при неверном CRC и корректное переполнение счётчика. В отдельном запуске синтетические датаграммы по 820 байт прошли через UDP на `127.0.0.1` до подписчика ROS 2. Он получил четыре пары с совпадающими метками и проверил все 12 суставов и IMU. Тестовый отправитель получил ноль ответных UDP-датаграмм.
+
+## Стендовые режимы управления
+
+Режимы `highlevel` и `lowlevel` доступны с `telemetry_source=mock`. Имитатор сохраняет последнюю команду, количество принятых команд и причину остановки для тестов. При `telemetry_source=freedog_udp` действует режим `read_only`. Для `highlevel` транспорт `freedog_loopback` использует сериализатор Beta 3 и фиксированный адрес назначения `127.0.0.1`.
+
+После сборки и загрузки окружения ROS 2 выберите один режим в локальном домене стенда.
+
+```bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=56
+ros2 run go1_driver go1_driver --ros-args -p mode:=highlevel
+# Или запуск вместо highlevel
+ros2 run go1_driver go1_driver --ros-args -p mode:=lowlevel -p kp:=3.0 -p kd:=0.25
+```
+
+Для `/cmd_vel` используется `Twist` с `RELIABLE`. Режим `lowlevel` дополнительно принимает `JointTrajectory` на `/go1/joint_targets` с `BEST_EFFORT`. Оба подписчика используют `KEEP_LAST`, глубину 1 и `VOLATILE`. Цель содержит одну точку, 12 положений в порядке `FR, FL, RR, RL` и метку её вычисления. Параметры имитатора `kp` и `kd` по умолчанию равны нулю.
+
+Движение на стенде начинается после свежего нулевого `Twist` и следующей ненулевой команды. Для `lowlevel` дополнительно нужна цель, вычисленная после перехода к движению. Повторный нулевой `Twist` останавливает имитатор и позволяет снова начать движение. При пропаже скорости на 250 мс, телеметрии на 100 мс или целей на 100 мс в `lowlevel` происходит защитная остановка. После неё стенд принимает команды движения заново только при перезапуске узла.
+
+Автоматическая проверка из раздела «Проверка с ROS 2 Humble» включает тесты обеих остановок. В Humble с имитатором и декодером Beta 3 прошли все 15 тестов пакета. Интеграционный тест продолжает публиковать скорость при обрыве целей, затем проверяет блокировку после возврата скорости и новой цели. [Команда проверки](#проверка-с-ros-2-humble) · [Тесты тайм-аутов](test/test_control.py) · [Интеграционный тест](test/test_control_ros.py)
+
+### Пакеты FreeDog на локальном стенде
+
+При установленном Beta 3 можно запустить `highlevel` с локальным слушателем UDP на порту 18082.
+
+```bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=56
+ros2 run go1_driver go1_driver --ros-args \
+  -p mode:=highlevel -p bench_transport:=freedog_loopback -p bench_port:=18082
+```
+
+Автотест открывает слушатель сам и проверяет 129-байтный `HighCmd`, CRC и три компоненты скорости. Он получает нулевой пакет после нулевого `Twist` и один нулевой пакет при истечении тайм-аута `/cmd_vel`. После тайм-аута новых пакетов нет до перезапуска. Этот результат проверяет обмен на стенде. Физическая реакция привода проверяется отдельно на площадке. [Тест обмена](test/test_control_ros.py)
+
+Финальная проверка на Windows с ROS 2 Humble, Python-частью опубликованного wheel и ядром B.R.U.T. дала 18 успешных тестов и один пропуск. Для пропущенного теста нужен нативный Linux-модуль `robot_interface`. Пакет собрался и установился через `colcon`. Пассивный тест с пакетом на 820 байт снова получил четыре пары ROS-сообщений и ноль ответных UDP-датаграмм.
+
+### Стыковка с B.R.U.T.
+
+Для совместной проверки использованы `go1_gait` из ветки Марченко (`d36690388dce0a7e65f0ca1fc76d5afa7072fffd`) и веса `v6-last-two-8`. Тест передаёт сообщения суставов и IMU из ROS 2 в офлайн-ядро `go1_gait`. Вычисленные цели возвращаются через `/go1/joint_targets` в стендовый `lowlevel`. Проверено, что имитатор получает рассчитанные цели, а при их пропаже останавливается и сохраняет блокировку. С подключённым `go1_gait` прошли все 16 тестов драйвера. [Совместный тест](test/test_gait_loopback.py) · [Каталог весов](../../../T3/MODELS.md#v6-last-two-8)
+
+Для повтора нужны ROS 2 Humble, NumPy и указанный коммит `go1_gait`. Из корня репозитория выполните команды ниже. Архив помещает копию пакета в каталог сборки.
+
+```bash
+source /opt/ros/humble/setup.bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=56
+mkdir -p onsite/build/gait-bench-source
+git archive d36690388dce0a7e65f0ca1fc76d5afa7072fffd onsite/src/go1_gait |
+  tar -x -C onsite/build/gait-bench-source
+PYTHONPATH="$PWD/onsite/src/go1_driver:$PWD/onsite/build/gait-bench-source/onsite/src/go1_gait:$PWD${PYTHONPATH:+:$PYTHONPATH}" \
+  python3 -m unittest discover -s onsite/src/go1_driver/test -p test_gait_loopback.py -v
+```
+
+## Проверка среды dog_hat
+
+Публичный тег `ros2-base-humble-jetson:v1.0.1` указывает на Linux ARM64 с digest `sha256:1f28b7098078f787e0351f3097a55c1bc9d1286feec7327c5901f0465ea6e354`. База собрана под Ubuntu 18.04 и L4T 32.7.1. [Исходники образа](https://raw.githubusercontent.com/cyberbanana777/ros2-base-docker-images/main/ros2-base-humble-jetson/Dockerfile)
+
+Контрольные суммы обоих wheel Beta 3 совпали с `SHA256SUMS`. ELF расширения ARM64 для CPython 3.10 требует `GLIBC_2.32`, `GLIBCXX_3.4.29` и `CXXABI_1.3.13`. Штатная Ubuntu 18.04 поставляет `glibc 2.27`. Для нативного SDK потребуется сборка под ABI образа или согласованная среда с подходящей версией библиотек. Полный запуск в образе Jetson остаётся открытой проверкой. [Релиз Beta 3](https://github.com/Urika000/free-dog-unitree-safety/releases/tag/v0.1.0-beta.3) · [Пакет glibc для Ubuntu 18.04](https://ubuntu.com/security/notices/USN-6762-1)
+
+В подготовленной Linux-среде после сборки и подключения ROS и workspace запустите проверку импортов из корня репозитория. Первая команда проверяет зависимости пассивного драйвера. Вторая дополнительно проверяет загрузку нативного SDK. Обе команды выполняются без ROS-узла и UDP.
+
+```bash
+python3 onsite/src/go1_driver/tools/check_environment.py
+LD_BIND_NOW=1 python3 onsite/src/go1_driver/tools/check_environment.py --native-sdk
+```
+
+После успешной загрузки нативного модуля можно проверить порядок применения `PositionLimit`, вызова внешнего чекера и отказа при повторе телеметрии. Тест использует синтетический кадр, тестовый чекер и API `Go1Safety.build()`. Проверка геометрии зависит от получения согласованного чекера. [Описание SDK](https://github.com/Urika000/free-dog-unitree-safety/blob/v0.1.0-beta.3/docs/minimal-sdk-ru.md) · [Офлайн-тест SDK](test/test_native_sdk.py)
+
+```bash
+python3 -m unittest discover -s onsite/src/go1_driver/test -p test_native_sdk.py -v
 ```
 
 ## Пример пары из одного тестового кадра
